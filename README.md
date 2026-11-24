@@ -1,6 +1,6 @@
 # OmniRestaurant
 
-A local restaurant operations application for hosts, waiters, kitchen staff, cashiers and managers. React and TypeScript run on Vite. Django REST Framework stores operational records in PostgreSQL 16. Payments are simulated in USD. Report dates use UTC.
+A local restaurant operations application for hosts, waiters, kitchen staff, cashiers and managers. React and TypeScript run on Vite. Django REST Framework stores operational records in PostgreSQL 16. Payments are simulated in USD. Report dates use Africa/Mogadishu (EAT, UTC+03:00).
 
 ## Local access
 
@@ -31,7 +31,14 @@ The manager can also sign into Django Admin to inspect the restaurant's operatio
 
 Use Git, Python 3.13, Node.js 22.12+ with npm, and Docker Desktop with Compose. Run the following from the repository root. The initialized workspace already contains its virtual environment, frontend dependencies and ignored local environment file.
 
-For a fresh checkout, copy `.env.example` to `.env` and replace the example database password and Django secret key with independently generated random values. Docker and Django read the root file. Keep the original credentials when reusing the existing PostgreSQL volume.
+For a fresh checkout, copy `.env.example` to `.env` and replace the example database password and Django secret key with independently generated random values. Run this step once, before creating the database volume. Docker and Django read the root file. Keep the original credentials when reusing the existing PostgreSQL volume.
+
+```powershell
+# Fresh checkout only. Skip if .env already exists.
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+After setting the two values in `.env`, start Docker Desktop and Compose. The PATH addition is for the per-user Docker Desktop installation on Windows. If `docker` is already on PATH, skip those two lines.
 
 ```powershell
 $dockerBin = Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\resources\bin'
@@ -83,8 +90,8 @@ The manager can perform the whole demonstration in one session. Separate browser
 - **Dining room** tables own reservations and guest sessions. A partial unique constraint allows one active session per table. Occupancy is calculated from active sessions and reservations in their current time window.
 - **Catalog and inventory** link menu items to categories, allowed modifiers and ingredient recipes. Confirming a draft records stock movements and creates one kitchen ticket. Order lines preserve the price, dish name and selected modifier snapshots.
 - **Service and billing** connect each order to its guest session, each bill allocation to an order line and each payment to a bill. The API validates controlled transitions through `/api/v1/actions/`. Stock checks, billing and settlement run inside database transactions. A row lock on the restaurant serializes writes within that venue. Database constraints protect active sessions, payment references, bill balances and stock.
-- **Reports** aggregate collected payments by UTC day and method. Completed order count, average order value and popular dishes use orders settled within the selected range. Partial payments contribute revenue on the day collected.
-- Collection endpoints paginate in groups of 50. Supported search and filter parameters and all command payloads are documented in Swagger. Catalog deletion protects referenced history. The React workspace uses React Router, TanStack Query, Tailwind, a shadcn-style button and Lucide icons.
+- **Reports** aggregate collected payments by Mogadishu business day and method. Completed order count, average order value and popular dishes use orders settled within the selected range. Partial payments contribute revenue on the day collected.
+- Collection endpoints default to 50 records per page and accept `page_size` up to 100. Reservations, menu administration and the audit list request 10 records at a time. Supported search and filter parameters and all command payloads are documented in Swagger. Catalog deletion protects referenced history. The React workspace uses React Router, TanStack Query, Tailwind, a shadcn-style button and Lucide icons.
 
 ## Verification
 
@@ -103,8 +110,13 @@ npm.cmd run test:e2e
 Pop-Location
 ```
 
-Django tests create a separate PostgreSQL test database. The Playwright test uses installed Chrome and the two running development servers. Set `OMNI_BROWSER_CHANNEL=msedge` to use Edge. The browser workflow creates an identifiable fictional table and a settled sale in the local demo database and verifies the persisted result after refresh.
+Django tests create a separate PostgreSQL test database. The Playwright test uses installed Chrome and the two running development servers. Set `OMNI_BROWSER_CHANNEL=msedge` to use Edge. The browser workflow creates a fictional table and settled sale in the database it targets. For verification independent of the working volume, use a separate Compose project, `.env` and port. Start Django and Vite on unused ports, set `OMNI_API_TARGET` before starting Vite, and set `OMNI_BROWSER_URL` before running Playwright.
 
-## Local demonstration limits
+## Assessment documentation
 
-The kitchen polls every ten seconds. The UI fetches paginated collections for local filtering and table pagination. Large installations would need server-driven screen pagination and narrower write locks. Item-based splits allocate whole order lines. Restaurant-local time zones, real payment processing and production hosting are outside this local demonstration. Production deployment and final assessment submission are deferred.
+- [Architecture](docs/architecture.md)
+- [Database ER diagram](docs/database.md)
+- [API request examples](docs/api-examples.md)
+- [Assessment compliance matrix](docs/compliance.md)
+- [Known limitations](docs/limitations.md)
+- [Checklist and test results](TASK.md)

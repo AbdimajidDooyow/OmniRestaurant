@@ -413,6 +413,18 @@ Implement these transitions as controlled backend actions. Adapt reservation and
 - The browser workflow writes a fictional test table and settled sale to the demo database on each run. Those records are included in reports. API tests use a separate test database.
 - Reports use UTC and USD. The kitchen polls every ten seconds. Higher-volume performance, other browsers and exhaustive visual review are outside this verification.
 
+## Pre-deployment compliance audit — November 24, 2026
+
+- Reviewed all mandatory features and roles against AGENTS.md and this checklist. The [compliance matrix](docs/compliance.md) maps the mandatory features to implementation and test evidence.
+- Reports use Africa/Mogadishu business dates. PostgreSQL aggregates payments inside timezone-aware date ranges. Browser defaults use the same timezone.
+- Reservations, menu administration and audit activity use server-side pagination. Active service, kitchen and cashier views use API filters. Foreign relation filters no longer distinguish another venue's ID from an absent ID. Cashiers can read served and settled orders.
+- Added validation for expired reservation confirmation and amounts beyond the supported monetary range. Fixed a stale refresh response that could clear a newer browser session.
+- **14 PostgreSQL tests passed.** Coverage includes permissions, tenant isolation, validation, audit writes and rollback, search, filters, pagination, stock, splits, concurrent settlement and reporting over Mogadishu midnight.
+- **2 Chrome tests passed.** The desktop test covered all five roles through table release. The mobile test covered the reporting date boundary and server-paged audit activity.
+- Django checks, migration consistency, strict OpenAPI validation, frontend lint, TypeScript and the Vite build passed. A fresh virtual environment, npm lockfile install, isolated Compose database, migrations and repeatable seed were verified.
+- Live frontend, health, Swagger and Django Admin returned HTTP 200. The original PostgreSQL volume and working records were preserved. The browser suite used a separate database, which was removed after verification.
+- [Architecture](docs/architecture.md), [ER diagram](docs/database.md), [API examples](docs/api-examples.md) and [known limitations](docs/limitations.md) are complete for this audit.
+
 ## Phase 7 — Production Deployment (Deferred)
 
 Do not execute this phase until explicitly requested.
@@ -432,16 +444,16 @@ Do not execute this phase until explicitly requested.
 ## Phase 8 — Final Submission (Deferred)
 
 - [ ] Final UI improvements.
-- [ ] Final regression testing.
-- [ ] GitHub repository.
-- [ ] Complete README.
-- [ ] Database schema and ER diagram.
-- [ ] Architecture diagram.
-- [ ] API documentation and example requests.
+- [x] Final regression testing.
+- [x] GitHub repository.
+- [x] Complete README.
+- [x] Database schema and ER diagram.
+- [x] Architecture diagram.
+- [x] API documentation and example requests.
 - [ ] Screenshots of all six modules.
 - [ ] 5–10 minute walkthrough video.
 - [ ] Deployment URL if available.
-- [ ] Known limitations documentation.
+- [x] Known limitations documentation.
 - [ ] Final submission package.
 
 ## Definition of Done

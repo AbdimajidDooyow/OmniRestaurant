@@ -23,7 +23,7 @@ function Cart({ order, close }: { order?: Row; close: () => void }) {
   const items = useRows("items").data || [],
     options = useRows("options").data || [],
     modifiers = useRows("modifiers").data || [],
-    sessions = useRows("sessions").data || [],
+    sessions = useRows("sessions", { active: "true" }).data || [],
     tables = useRows("tables").data || [];
   const [query, search] = useState(""),
     [lines, setLines] = useState<Entry[]>(
@@ -157,11 +157,12 @@ function Cart({ order, close }: { order?: Row; close: () => void }) {
   );
 }
 export default function Service() {
-  const orders = useRows("orders").data || [],
-    sessions = useRows("sessions").data || [],
+  const [history, setHistory] = useState(false);
+  const orders =
+      useRows("orders", history ? {} : { active: "true" }).data || [],
+    sessions = useRows("sessions", { active: "true" }).data || [],
     tables = useRows("tables").data || [];
-  const [editing, set] = useState<Row | null | undefined>(),
-    [history, setHistory] = useState(false);
+  const [editing, set] = useState<Row | null | undefined>();
   return (
     <>
       <Title

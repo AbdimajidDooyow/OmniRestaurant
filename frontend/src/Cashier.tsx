@@ -131,14 +131,14 @@ function Payment({ bill, close }: { bill: Row; close: () => void }) {
   );
 }
 export default function Cashier() {
-  const orders = useRows("orders").data || [],
-    bills = useRows("bills").data || [],
+  const [history, set] = useState(false);
+  const orders = useRows("orders", { status: "SERVED" }).data || [],
+    bills = useRows("bills", history ? {} : { outstanding: "true" }).data || [],
     served = orders.filter(
       (o) => o.status === "SERVED" && !bills.some((b) => b.order === o.id),
     );
   const [split, setSplit] = useState<Row>(),
-    [pay, setPay] = useState<Row>(),
-    [history, set] = useState(false);
+    [pay, setPay] = useState<Row>();
   return (
     <>
       <Title
@@ -204,7 +204,7 @@ export default function Cashier() {
             .filter((b) => history || b.status !== "PAID")
             .map((b) => [
               "#" + b.id,
-              orders.find((o) => o.id === b.order)?.table_name,
+              b.table_name,
               money(b.subtotal),
               money(b.discount),
               money(b.tax),

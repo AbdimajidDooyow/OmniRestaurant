@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, money, useRows, when } from "./data";
+import { api, money, useCollectionPage, when } from "./data";
 import { Grid, Panel, Stats, Title } from "./shared";
 type Report = {
   revenue: number;
@@ -10,12 +10,18 @@ type Report = {
   methods: Record<string, number>;
   popular: { label: string; quantity: number }[];
 };
+const businessDate = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Africa/Mogadishu",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
 const day = (days: number) =>
-  new Date(Date.now() - 86400000 * days).toISOString().slice(0, 10);
+  businessDate.format(new Date(Date.now() - 86400000 * days));
 export default function Reports() {
-  const [start, setStart] = useState(day(6)),
-    [end, setEnd] = useState(day(0)),
-    audit = useRows("audit").data || [];
+  const [start, setStart] = useState(() => day(6)),
+    [end, setEnd] = useState(() => day(0)),
+    audit = useCollectionPage("audit");
   const q = useQuery({
     queryKey: ["report", start, end],
     queryFn: () => api<Report>("reports/?start=" + start + "&end=" + end),
@@ -28,7 +34,7 @@ export default function Reports() {
     <>
       <Title
         name="Sales reports"
-        description="Revenue and service performance from settled payments."
+        description="Sales and settlement activity by Mogadishu business date (EAT)."
       />
       <div className="dates">
         <label>
@@ -95,7 +101,8 @@ export default function Reports() {
       <Panel title="Recent audit activity">
         <Grid
           headers={["Time", "Action", "Record", "Staff ID"]}
-          rows={audit.map((a) => [
+          navigation={audit.navigation}
+          rows={audit.rows.map((a) => [
             when(a.created_at),
             a.action,
             a.target,

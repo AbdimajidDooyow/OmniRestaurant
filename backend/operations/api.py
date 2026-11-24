@@ -1,18 +1,23 @@
 from collections import defaultdict
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 from decimal import Decimal
-from django.db import connection, transaction, IntegrityError
+from django.db import connection, models, transaction, IntegrityError, OperationalError
 from django.db.models import Sum, Exists, OuterRef, Value, When, Case, CharField
+from django.db.models.functions import TruncDate
 from django.utils import timezone
 from rest_framework import serializers as s, viewsets, filters, mixins
 from rest_framework.permissions import AllowAny, BasePermission
 from rest_framework.response import Response
 from rest_framework.generics import GenericAPIView
 from rest_framework.views import exception_handler
-from django_filters.rest_framework import DjangoFilterBackend
+from django_filters import rest_framework as df
+from rest_framework.pagination import PageNumberPagination
 from drf_spectacular.utils import extend_schema, inline_serializer
 from . import models as m, forms
 from .services import execute, audit, cents, require
+
+BUSINESS_ZONE = ZoneInfo('Africa/Mogadishu')
 
 ALL = {'host','waiter','kitchen','cashier','manager'}
 
@@ -62,15 +67,73 @@ RESOURCES = [
     ('ingredients',m.Ingredient,set(),True,None), ('recipes',m.RecipeIngredient,set(),True,None),
     ('orders',m.Order,{'waiter','cashier'},False,OrderData),
     ('tickets',m.KitchenTicket,{'kitchen','waiter'},False,TicketData),
-    ('bills',m.Bill,{'cashier'},False,None), ('payments',m.Payment,{'cashier'},False,None),
+    ('bills',m.Bill,{'cashier'},False,serializer(m.Bill, table_name=s.CharField(source='order.session.table.name', read_only=True))), ('payments',m.Payment,{'cashier'},False,None),
     ('movements',m.StockMovement,set(),False,None), ('audit',m.AuditLog,set(),False,None)
 ]
+
+
+class CollectionPagination(PageNumberPagination):
+    page_size_query_param = 'page_size'
+    max_page_size = 100
+
+
+class TenantFilters(df.FilterSet):
+    @classmethod
+    def filter_for_field(cls, field, field_name, lookup_expr=None):
+        # Filter by a scalar ID without validating it against another tenant's rows.
+        if isinstance(field, models.ForeignKey) and lookup_expr in (None, 'exact'):
+            return df.NumberFilter(field_name=field_name + '_id')
+        return super().filter_for_field(field, field_name, lookup_expr)
+
+
+class TenantFilterBackend(df.DjangoFilterBackend):
+    filterset_base = TenantFilters
+
+
+class TableFilters(TenantFilters):
+    status = df.ChoiceFilter(field_name='floor_status', choices=[(v, v) for v in ('AVAILABLE', 'RESERVED', 'OCCUPIED')])
+
+    class Meta:
+        model = m.Table
+        fields = ['status', 'zone']
+
+
+class OrderFilters(TenantFilters):
+    active = df.BooleanFilter(field_name='session__active')
+
+    class Meta:
+        model = m.Order
+        fields = ['status', 'session', 'active']
+
+
+class TicketFilters(TenantFilters):
+    active = df.BooleanFilter(method='filter_active')
+
+    def filter_active(self, queryset, name, value):
+        live = {'order__status__in': ['CONFIRMED', 'PREPARING', 'READY']}
+        return queryset.filter(**live) if value else queryset.exclude(**live)
+
+    class Meta:
+        model = m.KitchenTicket
+        fields = ['status', 'order', 'active']
+
+
+class BillFilters(TenantFilters):
+    outstanding = df.BooleanFilter(method='filter_outstanding')
+
+    def filter_outstanding(self, queryset, name, value):
+        return queryset.exclude(status='PAID') if value else queryset.filter(status='PAID')
+
+    class Meta:
+        model = m.Bill
+        fields = ['status', 'order', 'outstanding']
 
 
 class Resource(viewsets.ReadOnlyModelViewSet):
     permission_classes = [StaffPermission]
     allowed_staff_methods = ['GET','HEAD','OPTIONS']
-    filter_backends = [filters.SearchFilter,DjangoFilterBackend]
+    filter_backends = [filters.SearchFilter, TenantFilterBackend]
+    pagination_class = CollectionPagination
 
     def get_queryset(self):
         qs = self.queryset.filter(restaurant_id=getattr(self.request.user,'restaurant_id',None)).order_by('-pk')
@@ -82,7 +145,11 @@ class Resource(viewsets.ReadOnlyModelViewSet):
             qs = qs.annotate(floor_status=Case(When(Exists(occupied),then=Value('OCCUPIED')),
                              When(Exists(booked),then=Value('RESERVED')),default=Value('AVAILABLE'),output_field=CharField()))
         if qs.model == m.Order:
+            if getattr(self.request.user, 'role', None) == 'cashier':
+                qs = qs.filter(status__in=['SERVED', 'SETTLED'])
             qs = qs.select_related('session__table').prefetch_related('orderline_set__orderlinemodifier_set')
+        if qs.model == m.Bill:
+            qs = qs.select_related('order__session__table')
         if qs.model == m.KitchenTicket:
             qs = qs.select_related('order__session__table').prefetch_related('order__orderline_set__orderlinemodifier_set')
         return qs
@@ -122,11 +189,19 @@ class Catalog(mixins.CreateModelMixin,mixins.UpdateModelMixin,mixins.DestroyMode
 
 
 def register(router):
+    filter_classes = {m.Table: TableFilters, m.Order: OrderFilters, m.KitchenTicket: TicketFilters, m.Bill: BillFilters}
+    related_search = {
+        m.Reservation: ['table__name'], m.MenuItem: ['category__name'],
+        m.MenuItemModifier: ['item__name', 'modifier__name'],
+        m.RecipeIngredient: ['item__name', 'ingredient__name'],
+        m.Order: ['session__table__name', 'session__guest'],
+    }
     for name, model, roles, writable, schema in RESOURCES:
         names = {f.name for f in model._meta.fields}
         view = type(model.__name__+'View',(Catalog if writable else Resource,),{
             'queryset':model.objects.all(), 'roles':roles, 'serializer_class':schema or serializer(model),
-            'search_fields':list(names & {'name','guest','zone','action','target'}),
+            'search_fields':sorted(names & {'name','guest','zone','action','target','status','unit'}) + related_search.get(model, []),
+            'filterset_class': filter_classes.get(model),
             'filterset_fields':list(names & {'status','category','table','available','active','session','order','bill','item'})})
         router.register(name,view,basename=name)
 
@@ -203,16 +278,19 @@ class Reports(GenericAPIView):
     def get(self,request):
         form = ReportDates(data=request.query_params)
         form.is_valid(raise_exception=True)
-        end = form.validated_data.get('end',timezone.localdate())
-        start = form.validated_data.get('start',end-timedelta(days=6))
-        require(start <= end and (end-start).days <= 366,'Choose a range of up to one year.')
+        end = form.validated_data.get('end', timezone.localdate(timezone=BUSINESS_ZONE))
+        start = form.validated_data.get('start',end - timedelta(days=min(6, end.toordinal() - 1)))
+        require(start <= end < date.max and (end-start).days <= 366,'Choose a range of up to one year.')
         scope = dict(restaurant=request.user.restaurant)
-        payments = m.Payment.objects.filter(**scope,created_at__date__range=(start,end))
-        completed = m.Order.objects.filter(**scope,status='SETTLED',updated_at__date__range=(start,end))
+        first = datetime.combine(start, time.min, BUSINESS_ZONE)
+        stop = datetime.combine(end + timedelta(days=1), time.min, BUSINESS_ZONE)
+        payments = m.Payment.objects.filter(**scope, created_at__gte=first, created_at__lt=stop)
+        completed = m.Order.objects.filter(**scope, status='SETTLED', updated_at__gte=first, updated_at__lt=stop)
         methods, daily = defaultdict(Decimal), defaultdict(Decimal)
-        for date,method,amount in payments.values_list('created_at','method','amount'):
-            methods[method] += amount
-            daily[date.date().isoformat()] += amount
+        buckets = payments.annotate(day=TruncDate('created_at', tzinfo=BUSINESS_ZONE)).values('day', 'method').annotate(total=Sum('amount'))
+        for bucket in buckets:
+            methods[bucket['method']] += bucket['total']
+            daily[bucket['day'].isoformat()] += bucket['total']
         revenue = sum(methods.values(),Decimal(0))
         count = completed.count()
         settled = m.Bill.objects.filter(order__in=completed).aggregate(total=Sum('total'))['total'] or Decimal(0)
@@ -226,7 +304,10 @@ class Health(GenericAPIView):
     authentication_classes = []
     @extend_schema(responses=dict)
     def get(self, request):
-        with connection.cursor() as cursor:
-            cursor.execute('SELECT 1')
-            cursor.fetchone()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT 1')
+                cursor.fetchone()
+        except OperationalError:
+            return Response({'status': 'unavailable', 'database': 'postgresql'}, status=503)
         return Response({'status':'ok','database':'postgresql'})

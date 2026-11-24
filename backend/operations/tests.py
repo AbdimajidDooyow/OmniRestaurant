@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as utc_timezone
 from decimal import Decimal
 from io import StringIO
 from threading import Barrier
@@ -179,6 +179,76 @@ class WorkflowTests(TestCase):
         for value in ['0.00',bill.total+1]:
             self.act('cashier','pay',status=400,bill=bill.pk,amount=value,method='card',reference=str(uuid4()))
         self.assertFalse(bill.payment_set.exists())
+
+    def test_mogadishu_report_midnight_and_tenant_scope(self):
+        order = self.draft()
+        self.complete(order)
+        self.act('cashier', 'split', order=order, mode='full')
+        bill = m.Bill.objects.get(order=order)
+        payment = self.act('cashier', 'pay', bill=bill.pk, amount=bill.total, method='card', reference=str(uuid4()))
+        boundary = datetime(2040, 5, 10, 21, tzinfo=utc_timezone.utc)
+        m.Payment.objects.filter(pk=payment).update(created_at=boundary)
+        m.Order.objects.filter(pk=order).update(updated_at=boundary)
+        previous = boundary - timedelta(microseconds=1)
+        m.Payment.objects.filter(pk=payment).update(created_at=previous)
+        client = self.staff('manager')
+        before = client.get('/api/v1/reports/?start=2040-05-10&end=2040-05-10').data
+        self.assertEqual(before['daily'], {'2040-05-10': bill.total})
+        self.assertEqual(before['completed'], 0)
+        m.Payment.objects.filter(pk=payment).update(created_at=boundary)
+        after = client.get('/api/v1/reports/?start=2040-05-11&end=2040-05-11').data
+        self.assertEqual(after['daily'], {'2040-05-11': bill.total})
+        self.assertEqual(after['methods'], {'card': bill.total})
+        self.assertEqual(after['completed'], 1)
+        self.assertEqual(after['average'], bill.total)
+        outsider = APIClient()
+        outsider.force_authenticate(User.objects.create_user('other-manager', restaurant=self.other, role='manager'))
+        self.assertEqual(outsider.get('/api/v1/reports/?start=2040-05-11&end=2040-05-11').data['revenue'], 0)
+
+    def test_operational_filters_and_staff_visibility(self):
+        order = self.draft()
+        host = self.staff('host')
+        result = host.get('/api/v1/tables/?status=OCCUPIED&search=Test+terrace&page_size=1')
+        self.assertEqual(result.data['count'], 1)
+        self.assertEqual(result.data['results'][0]['id'], self.table.pk)
+        self.assertEqual(host.get('/api/v1/tables/?status=INVALID').status_code, 400)
+        foreign = m.Table.objects.create(restaurant=self.other, capacity=2, name='Hidden room')
+        for table_id in (foreign.pk, foreign.pk + 500):
+            response = host.get(f'/api/v1/reservations/?table={table_id}')
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data['count'], 0)
+        cashier = self.staff('cashier')
+        self.assertEqual(cashier.get(f'/api/v1/orders/{order}/').status_code, 404)
+        self.complete(order)
+        self.assertEqual(cashier.get(f'/api/v1/orders/{order}/').status_code, 200)
+        self.assertEqual(self.staff('kitchen').get(f'/api/v1/tickets/?active=true&order={order}').data['count'], 0)
+        self.act('cashier', 'split', order=order, mode='full')
+        result = cashier.get(f'/api/v1/bills/?outstanding=true&order={order}').data
+        self.assertEqual(result['count'], 1)
+        self.assertEqual(result['results'][0]['table_name'], self.table.name)
+        self.assertEqual(cashier.get(f'/api/v1/bills/?outstanding=false&order={order}').data['count'], 0)
+
+    def test_audit_tracks_success_and_skips_rolled_back_actions(self):
+        order = self.draft()
+        self.act('waiter', 'confirm', order=order)
+        self.act('waiter', 'confirm', status=400, order=order)
+        self.assertEqual(self.staff('waiter').get('/api/v1/audit/').status_code, 403)
+        result = self.staff('manager').get(f'/api/v1/audit/?search=confirm+%23{order}&page_size=1')
+        self.assertEqual(result.data['count'], 1)
+        record = result.data['results'][0]
+        self.assertEqual(record['action'], 'confirm')
+        self.assertEqual(record['actor'], User.objects.get(username='demo.waiter').pk)
+
+    def test_cart_money_cap_rolls_back_and_expired_booking_cannot_confirm(self):
+        order = self.draft()
+        initial = list(m.OrderLine.objects.filter(order=order).values_list('id', 'unit_price'))
+        m.MenuItem.objects.filter(pk=self.item.pk).update(price='9999999999.99')
+        self.act('waiter', 'cart', status=400, order=order, lines=[dict(item=self.item.pk, quantity=2)])
+        self.assertEqual(list(m.OrderLine.objects.filter(order=order).values_list('id', 'unit_price')), initial)
+        end = timezone.now() - timedelta(hours=1)
+        booking = m.Reservation.objects.create(restaurant=self.venue, table=self.table, guest='Ari', party=1,
+                                               start=end-timedelta(hours=1), end=end)
+        self.act('host', 'accept', status=400, reservation=booking.pk)
 
     def test_jwt_lifecycle_and_seed_rerun(self):
         count=m.Order.objects.count()

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Armchair, CalendarPlus, Users } from "lucide-react";
-import { useRows, useWrite, when, type Row } from "./data";
+import { useCollectionPage, useRows, useWrite, when, type Row } from "./data";
 import {
   Action,
   Badge,
@@ -21,13 +21,18 @@ function local(date: Date) {
 }
 export default function Host() {
   const tables = useRows("tables").data || [],
-    bookings = useRows("reservations").data || [],
-    visits = useRows("sessions").data || [];
+    visits = useRows("sessions", { active: "true" }).data || [];
   const [dialog, setDialog] = useState(""),
     [table, setTable] = useState(0),
     [booking, setBooking] = useState<Row>(),
     [query, setQuery] = useState(""),
-    [zone, setZone] = useState("");
+    [zone, setZone] = useState(""),
+    [status, setStatus] = useState("");
+  const bookings = useCollectionPage(
+    "reservations",
+    query,
+    status ? { status } : {},
+  );
   const [arrival, setArrival] = useState(() => Date.now());
   const write = useWrite(),
     close = () => setDialog("");
@@ -101,57 +106,66 @@ export default function Host() {
       <Panel
         title="Reservations"
         aside={
-          <input
-            aria-label="Search reservations"
-            placeholder="Search guests or status"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
+          <div className="actions">
+            <select
+              aria-label="Reservation status"
+              value={status}
+              onChange={(e) => setStatus(e.target.value)}
+            >
+              <option value="">All statuses</option>
+              {["PENDING", "CONFIRMED", "SEATED", "CANCELLED"].map((s) => (
+                <option key={s}>{s}</option>
+              ))}
+            </select>
+            <input
+              aria-label="Search reservations"
+              placeholder="Search guests or status"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
         }
       >
         <Grid
           headers={["Guest", "Table", "Arrival", "Party", "Status", "Actions"]}
-          rows={bookings
-            .filter((b) =>
-              (b.guest + b.status).toLowerCase().includes(query.toLowerCase()),
-            )
-            .map((b) => [
-              b.guest,
-              tables.find((t) => t.id === b.table)?.name,
-              when(b.start),
-              b.party,
-              <Badge key="status" value={b.status} />,
-              <div key="actions" className="actions">
-                {["PENDING", "CONFIRMED"].includes(b.status) && (
-                  <>
-                    <Button
-                      variant="ghost"
-                      onClick={() => show("Reservation", b.table, b)}
-                    >
-                      Edit
-                    </Button>
+          navigation={bookings.navigation}
+          rows={bookings.rows.map((b) => [
+            b.guest,
+            tables.find((t) => t.id === b.table)?.name,
+            when(b.start),
+            b.party,
+            <Badge key="status" value={b.status} />,
+            <div key="actions" className="actions">
+              {["PENDING", "CONFIRMED"].includes(b.status) && (
+                <>
+                  <Button
+                    variant="ghost"
+                    onClick={() => show("Reservation", b.table, b)}
+                  >
+                    Edit
+                  </Button>
+                  <Action
+                    label="Cancel"
+                    command="cancel"
+                    data={{ reservation: b.id }}
+                  />
+                  {b.status === "PENDING" ? (
                     <Action
-                      label="Cancel"
-                      command="cancel"
+                      label="Confirm booking"
+                      command="accept"
                       data={{ reservation: b.id }}
                     />
-                    {b.status === "PENDING" ? (
-                      <Action
-                        label="Confirm booking"
-                        command="accept"
-                        data={{ reservation: b.id }}
-                      />
-                    ) : (
-                      <Action
-                        label="Seat guests"
-                        command="seat"
-                        data={{ reservation: b.id }}
-                      />
-                    )}
-                  </>
-                )}
-              </div>,
-            ])}
+                  ) : (
+                    <Action
+                      label="Seat guests"
+                      command="seat"
+                      data={{ reservation: b.id }}
+                    />
+                  )}
+                </>
+              )}
+            </div>,
+          ])}
         />
       </Panel>
       {dialog && (

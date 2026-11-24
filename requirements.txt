@@ -6,3 +6,4 @@ djangorestframework-simplejwt>=5.5,<6
 drf-spectacular[sidecar]>=0.28,<1
 django-cors-headers>=4.7,<5
 django-filter>=25,<27
+tzdata>=2025.1

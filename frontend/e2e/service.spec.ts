@@ -4,6 +4,7 @@ test("manager navigates the mobile workspace and filters reports", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date("2026-11-24T21:15:00Z"));
   await page.goto("/");
   await page.getByLabel("Username").fill("demo.manager");
   await page.getByLabel("Password").fill("JuniperService26!");
@@ -11,6 +12,16 @@ test("manager navigates the mobile workspace and filters reports", async ({
   await expect(page.getByRole("heading", { name: "Floor plan" })).toBeVisible();
   await page.getByRole("button", { name: "Open navigation" }).click();
   await page.getByRole("link", { name: "Reports" }).click();
+  await expect(page.getByLabel("Through", { exact: true })).toHaveValue("2026-11-25");
+  const audit = page.locator("section").filter({
+    has: page.getByRole("heading", { name: "Recent audit activity" }),
+  });
+  const secondPage = page.waitForResponse(
+    (response) => response.url().includes("/audit/?page_size=10&page=2") && response.ok(),
+  );
+  await audit.getByRole("button", { name: "Next" }).click();
+  await secondPage;
+  await expect(audit.getByText("Page 2")).toBeVisible();
   await page.getByLabel("From", { exact: true }).fill("2020-01-01");
   await page.getByLabel("Through", { exact: true }).fill("2020-01-02");
   await expect(page.getByText("No payments in this period.")).toBeVisible();

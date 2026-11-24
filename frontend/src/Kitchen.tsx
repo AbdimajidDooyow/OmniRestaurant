@@ -3,8 +3,12 @@ import { Clock3 } from "lucide-react";
 import { useRows } from "./data";
 import { Action, Badge, Title } from "./shared";
 export default function Kitchen() {
-  const tickets = useRows("tickets").data || [],
-    [filter, set] = useState("");
+  const [filter, set] = useState("");
+  const tickets =
+    useRows("tickets", {
+      active: "true",
+      ...(filter ? { status: filter } : {}),
+    }).data || [];
   return (
     <>
       <Title
@@ -26,11 +30,7 @@ export default function Kitchen() {
         {["QUEUED", "PREPARING", "READY"]
           .filter((s) => !filter || s === filter)
           .map((s) => {
-            const rows = tickets.filter(
-              (t) =>
-                t.status === s &&
-                !["SERVED", "SETTLED"].includes(t.details.status),
-            );
+            const rows = tickets.filter((t) => t.status === s);
             return (
               <section key={s}>
                 <header>

@@ -1,6 +1,13 @@
 import { useState } from "react";
 import { Plus } from "lucide-react";
-import { useRows, useWrite, money, type Row, type Me } from "./data";
+import {
+  useCollectionPage,
+  useRows,
+  useWrite,
+  money,
+  type Row,
+  type Me,
+} from "./data";
 import {
   Badge,
   Button,
@@ -140,7 +147,7 @@ export default function Catalog({ me }: { me: Me }) {
     [query, search] = useState(""),
     [remove, setRemove] = useState<Row>(),
     [settings, setSettings] = useState(false);
-  const rows = useRows(tab).data || [],
+  const collection = useCollectionPage(tab, query),
     refs: Record<string, Row[]> = {
       items: useRows("items").data || [],
       categories: useRows("categories").data || [],
@@ -196,31 +203,26 @@ export default function Catalog({ me }: { me: Me }) {
       >
         <Grid
           headers={[...fields.map((f) => f[1]), "Actions"]}
-          rows={rows
-            .filter((r) =>
-              fields.some(([k, , t]) =>
-                display(r, k, t).toLowerCase().includes(query.toLowerCase()),
+          navigation={collection.navigation}
+          rows={collection.rows.map((r) => [
+            ...fields.map(([k, , t]) =>
+              k === "stock" && Number(r.stock) <= Number(r.low_threshold) ? (
+                <>
+                  {r.stock} <Badge value="Low stock" />
+                </>
+              ) : (
+                display(r, k, t)
               ),
-            )
-            .map((r) => [
-              ...fields.map(([k, , t]) =>
-                k === "stock" && Number(r.stock) <= Number(r.low_threshold) ? (
-                  <>
-                    {r.stock} <Badge value="Low stock" />
-                  </>
-                ) : (
-                  display(r, k, t)
-                ),
-              ),
-              <div className="actions" key="actions">
-                <Button variant="outline" onClick={() => setEdit(r)}>
-                  Edit
-                </Button>
-                <Button variant="ghost" onClick={() => setRemove(r)}>
-                  Remove
-                </Button>
-              </div>,
-            ])}
+            ),
+            <div className="actions" key="actions">
+              <Button variant="outline" onClick={() => setEdit(r)}>
+                Edit
+              </Button>
+              <Button variant="ghost" onClick={() => setRemove(r)}>
+                Remove
+              </Button>
+            </div>,
+          ])}
         />
       </Panel>
       {edit !== undefined && (

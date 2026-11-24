@@ -70,7 +70,14 @@ export function Panel({
 export function Grid({
   headers,
   rows,
+  navigation,
 }: {
+  navigation?: {
+    page: number;
+    hasNext: boolean;
+    pending: boolean;
+    change: (page: number) => void;
+  };
   headers: string[];
   rows: ReactNode[][];
 }) {
@@ -89,18 +96,45 @@ export function Grid({
             </tr>
           </thead>
           <tbody>
-            {rows.slice(p * 10, p * 10 + 10).map((row, i) => (
-              <tr key={i}>
-                {row.map((v, j) => (
-                  <td key={j}>{v}</td>
-                ))}
-              </tr>
-            ))}
+            {(navigation ? rows : rows.slice(p * 10, p * 10 + 10)).map(
+              (row, i) => (
+                <tr key={i}>
+                  {row.map((v, j) => (
+                    <td key={j}>{v}</td>
+                  ))}
+                </tr>
+              ),
+            )}
           </tbody>
         </table>
-        {!rows.length && <p className="empty">No matching records.</p>}
+        {navigation?.pending ? (
+          <p className="empty" role="status">
+            Loading records…
+          </p>
+        ) : (
+          !rows.length && <p className="empty">No matching records.</p>
+        )}
       </div>
-      {last > 0 && (
+      {navigation && (navigation.page > 1 || navigation.hasNext) && (
+        <footer>
+          <Button
+            variant="outline"
+            disabled={navigation.page === 1 || navigation.pending}
+            onClick={() => navigation.change(navigation.page - 1)}
+          >
+            Previous
+          </Button>{" "}
+          Page {navigation.page}{" "}
+          <Button
+            variant="outline"
+            disabled={!navigation.hasNext || navigation.pending}
+            onClick={() => navigation.change(navigation.page + 1)}
+          >
+            Next
+          </Button>
+        </footer>
+      )}
+      {!navigation && last > 0 && (
         <footer>
           <Button
             variant="outline"

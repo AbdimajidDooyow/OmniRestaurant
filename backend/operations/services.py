@@ -6,6 +6,7 @@ from rest_framework.exceptions import NotFound, ValidationError
 from . import models as m
 
 CENT = Decimal('0.01')
+MAX_MONEY = Decimal('9999999999.99')
 
 
 def cents(value):
@@ -74,6 +75,7 @@ def save_cart(user, data):
         session = owned(user, m.GuestSession, data['session'])
         require(session.active, 'This visit has closed.')
         order = m.Order.objects.create(restaurant=user.restaurant, session=session)
+    subtotal = Decimal(0)
     for entry in data['lines']:
         item = owned(user, m.MenuItem, entry['item'])
         require(item.available, f'{item.name} is unavailable.')
@@ -81,6 +83,8 @@ def save_cart(user, data):
         options = list(m.Modifier.objects.filter(menuitemmodifier__item=item, pk__in=selected))
         require(len(options) == len(selected), 'Choose modifiers offered for this dish.')
         price = item.price + sum(option.price for option in options)
+        subtotal += price * entry['quantity']
+        require(subtotal <= MAX_MONEY, 'Order subtotal exceeds the supported amount.')
         line = order.orderline_set.create(restaurant=user.restaurant, item=item, label=item.name,
                 unit_price=price, quantity=entry['quantity'], notes=entry.get('notes',''))
         for option in options:
@@ -183,6 +187,7 @@ def split(user, data):
         taxes = [total - base for total, base in zip(totals, bases)]
     for group, sub, disc, tax in zip(allocations, weights, discounts, taxes):
         total = sub-disc+tax
+        require(total <= MAX_MONEY, 'Bill total exceeds the supported amount. Use a split or discount.')
         bill = order.bill_set.create(restaurant=user.restaurant, subtotal=sub, discount=disc, tax=tax,
                                      total=total, status='UNPAID' if total else 'PAID')
         for key, amount in group.items():
@@ -214,6 +219,8 @@ def execute(user, action, data):
         result = owned(user, m.Reservation, data['reservation'])
         allowed = ['PENDING'] if action == 'accept' else ['PENDING','CONFIRMED']
         require(result.status in allowed, 'Reservation cannot make this transition.')
+        if action == 'accept':
+            require(result.end > timezone.now(), 'This reservation has expired.')
         result.status = 'CONFIRMED' if action == 'accept' else 'CANCELLED'
         result.save()
     elif action == 'seat':

@@ -1,3 +1,4 @@
+import { useDeferredValue, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 export type Role = "host" | "waiter" | "kitchen" | "cashier" | "manager";
 export type Me = {
@@ -71,7 +72,7 @@ async function refresh(t: Tokens) {
     body: JSON.stringify({ refresh: t.refresh }),
   });
   if (!r.ok) {
-    clear();
+    if (auth()?.refresh === t.refresh) clear();
     throw Error("Session expired. Please sign in again.");
   }
   const { access } = await r.json();
@@ -93,6 +94,14 @@ function message(value: unknown): string {
       .join(" ");
   return "Request failed.";
 }
+class ApiError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 export async function api<T>(
   path: string,
   body?: unknown,
@@ -116,17 +125,63 @@ export async function api<T>(
     r = await send(await refreshing);
   }
   const data = await r.json().catch(() => ({ detail: "Service unavailable." }));
-  if (!r.ok) throw Error(message(data));
+  if (!r.ok) throw new ApiError(message(data), r.status);
   return data;
 }
-export function useRows(resource: string) {
+type Collection = { results: Row[]; next: string | null };
+function collectionPath(resource: string, filters: Record<string, string>) {
+  return resource + "/?" + new URLSearchParams(filters).toString();
+}
+
+export function useCollectionPage(
+  resource: string,
+  search: string = "",
+  filters: Record<string, string> = {},
+) {
+  const deferred = useDeferredValue(search);
+  const path = collectionPath(resource, {
+    ...filters,
+    ...(deferred ? { search: deferred } : {}),
+    page_size: "10",
+  });
+  const [position, setPosition] = useState({ path, page: 1 });
+  const page = position.path === path ? position.page : 1;
+  const query = useQuery({
+    queryKey: ["collection", path, page],
+    queryFn: async () => {
+      try {
+        return await api<Collection>(path + "&page=" + page);
+      } catch (error) {
+        if (page > 1 && error instanceof ApiError && error.status === 404) {
+          return { results: [], next: null };
+        }
+        throw error;
+      }
+    },
+    refetchInterval: 10000,
+    throwOnError: true,
+  });
+  return {
+    rows: query.data?.results || [],
+    navigation: {
+      page,
+      pending: query.isPending,
+      hasNext: !!query.data?.next,
+      change: (target: number) => setPosition({ path, page: target }),
+    },
+  };
+}
+
+const noFilters: Record<string, string> = {};
+export function useRows(resource: string, filters = noFilters) {
+  const first = collectionPath(resource, filters);
   return useQuery({
-    queryKey: ["rows", resource],
+    queryKey: ["rows", first],
     queryFn: async () => {
       const records: Row[] = [];
-      let path = resource + "/";
+      let path = first;
       while (path) {
-        const page = await api<{ results: Row[]; next: string | null }>(path);
+        const page = await api<Collection>(path);
         records.push(...page.results);
         path = page.next ? resource + "/" + new URL(page.next).search : "";
       }
