@@ -1,0 +1,113 @@
+import { test, expect, type Page } from "@playwright/test";
+
+test("manager navigates the mobile workspace and filters reports", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page.getByLabel("Username").fill("demo.manager");
+  await page.getByLabel("Password").fill("JuniperService26!");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Floor plan" })).toBeVisible();
+  await page.getByRole("button", { name: "Open navigation" }).click();
+  await page.getByRole("link", { name: "Reports" }).click();
+  await page.getByLabel("From", { exact: true }).fill("2020-01-01");
+  await page.getByLabel("Through", { exact: true }).fill("2020-01-02");
+  await expect(page.getByText("No payments in this period.")).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+});
+
+test("five staff roles complete a reservation through split settlement", async ({
+  page,
+}) => {
+  const suffix = Date.now().toString(36),
+    table = "U-" + suffix,
+    guest = "Avery " + suffix;
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const dialog = page.getByRole("dialog");
+  async function signIn(role: string) {
+    if (await page.getByRole("button", { name: "Sign out" }).count())
+      await page.getByRole("button", { name: "Sign out" }).click();
+    await page.getByLabel("Username").fill("demo." + role);
+    await page.getByLabel("Password").fill("JuniperService26!");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  }
+  async function confirm(label: string, scope: ReturnType<Page["locator"]>) {
+    await scope.getByRole("button", { name: label, exact: true }).click();
+    await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+  }
+  await page.goto("/");
+  await signIn("manager");
+  await page.getByRole("link", { name: "Menu admin" }).click();
+  await page.getByRole("button", { name: "Tables", exact: true }).click();
+  await page.getByRole("button", { name: "Add record" }).click();
+  await dialog.getByLabel("Table number").fill(table);
+  await dialog.getByLabel("Dining area").fill("Test terrace");
+  await dialog.getByLabel("Seats").fill("4");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(dialog).toHaveCount(0);
+  await signIn("host");
+  const tile = page
+    .locator(".tile")
+    .filter({ has: page.getByText(table, { exact: true }) });
+  await tile.click();
+  await dialog.getByRole("button", { name: "Reserve table" }).click();
+  await dialog.getByLabel("Guest name").fill(guest);
+  await dialog.getByRole("button", { name: "Save reservation" }).click();
+  const res = page.getByRole("row").filter({ hasText: guest });
+  await confirm("Confirm booking", res);
+  await confirm("Seat guests", res);
+  await page.reload();
+  await expect(tile).toContainText("occupied");
+  await signIn("waiter");
+  await page.getByRole("button", { name: "New order" }).click();
+  await dialog
+    .getByLabel("Occupied table")
+    .selectOption({ label: table + " · " + guest });
+  await dialog.getByLabel("Find a dish").fill("Whipped feta");
+  await dialog.getByRole("button", { name: /Whipped feta/ }).click();
+  await dialog.getByLabel("Quantity").fill("2");
+  await dialog.getByLabel("Kitchen note").fill("Sauce apart");
+  await dialog.getByRole("checkbox").first().check();
+  await dialog.getByRole("button", { name: "Save draft" }).click();
+  const order = page.getByRole("row").filter({ hasText: table });
+  await confirm("Send to kitchen", order);
+  await signIn("kitchen");
+  const ticket = page.locator("article").filter({ hasText: table });
+  await expect(ticket).toContainText("Sauce apart");
+  await confirm("Start preparation", ticket);
+  await confirm("Mark ready", ticket);
+  await signIn("waiter");
+  await confirm("Mark served", order);
+  await signIn("cashier");
+  await order.getByRole("button", { name: "Generate bills" }).click();
+  await dialog.getByLabel("Split method").selectOption("equal");
+  await dialog.getByLabel("Discount", { exact: true }).fill("1.00");
+  await dialog.getByRole("button", { name: "Generate bills" }).click();
+  const bills = page
+    .getByRole("row")
+    .filter({ hasText: table })
+    .filter({ has: page.getByRole("button", { name: "Take payment" }) });
+  await expect(bills).toHaveCount(2);
+  for (const method of ["cash", "mobile"]) {
+    await bills.first().getByRole("button", { name: "Take payment" }).click();
+    await dialog.getByLabel("Payment method").selectOption(method);
+    await dialog
+      .getByRole("button", { name: "Confirm simulated payment" })
+      .click();
+    await expect(dialog).toHaveCount(0);
+  }
+  await signIn("manager");
+  await page.getByRole("link", { name: "Host stand" }).click();
+  await expect(tile).toContainText("available");
+  await page.getByRole("link", { name: "Reports" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Daily sales" }),
+  ).toBeVisible();
+  expect(errors).toEqual([]);
+});
