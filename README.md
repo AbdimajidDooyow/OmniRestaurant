@@ -76,7 +76,7 @@ Vite proxies `/api` to Django. PostgreSQL binds to `127.0.0.1:5432` and uses the
 
 ## Demonstrate a service
 
-1. In **Host stand**, select an available table and seat a walk-in. For a booking, create the reservation, confirm it and seat the party within its scheduled window.
+1. In **Host stand**, seat a walk-in with an estimated visit duration, or enter a party size and arrival and departure times for a reservation. The picker checks the requested window and shows conflicts, capacity limits and the next estimated time that fits. Confirm the reservation and seat the party within its scheduled window.
 2. In **Table service**, create an order for that guest session. Add dishes, quantities, modifiers and notes, save the draft and send it to the kitchen.
 3. In **Kitchen display**, start preparation and mark the ticket ready. In **Table service**, mark the order served.
 4. In **Cashier**, generate a full bill, divide it equally or assign each line to a bill number. Enter a fixed or percentage discount if applicable. The backend calculates tax after discount.
@@ -88,7 +88,7 @@ The manager can perform the whole demonstration in one session. Separate browser
 ## Data model and API
 
 - **Accounts** contain restaurants and custom users. Staff role and restaurant membership are checked on the server. JWT login, refresh, logout and profile endpoints live under `/api/v1/auth/`. Logout blacklists the refresh token. Access tokens expire after five minutes.
-- **Dining room** tables own reservations and guest sessions. A partial unique constraint allows one active session per table. Occupancy is calculated from active sessions and reservations in their current time window.
+- **Dining room** tables own reservations and guest sessions. A partial unique constraint allows one active session per table. Booking checks use half-open time windows, so adjacent reservations can share a boundary. A current visit with a reliable departure estimate can accept a later, non-overlapping booking. An overdue visit or a legacy walk-in without an estimate blocks bookings until staff release it. Estimates never change the actual occupied state.
 - **Catalog and inventory** link menu items to categories, allowed modifiers and ingredient recipes. Confirming a draft records stock movements and creates one kitchen ticket. Order lines preserve the price, dish name and selected modifier snapshots.
 - **Service and billing** connect each order to its guest session, each bill allocation to an order line and each payment to a bill. The API validates controlled transitions through `/api/v1/actions/`. Stock checks, billing and settlement run inside database transactions. A row lock on the restaurant serializes writes within that venue. Database constraints protect active sessions, payment references, bill balances and stock.
 - **Reports** aggregate collected payments by Mogadishu business day and method. Completed order count, average order value and popular dishes use orders settled within the selected range. Partial payments contribute revenue on the day collected.
