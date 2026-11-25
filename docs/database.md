@@ -39,7 +39,7 @@ erDiagram
 | Guest session | A partial unique constraint permits one active visit per table. A reservation can seat at most one visit. |
 | Menu and recipes | Unique item–modifier and item–ingredient pairs. Order lines retain dish and modifier labels and prices. |
 | Kitchen and stock | One ticket per order and at most one stock movement per order and ingredient. Stock is nonnegative. |
-| Bills and payments | Bill lines preserve allocations in cents. Database checks keep paid balances in range and payments positive. Payment references are unique. |
+| Bills and payments | Bill lines preserve allocations in cents. Database checks keep paid balances in range and payments positive. Payment references are unique. Optional recorded cash tender must cover the payment, and change is derived from the two persisted amounts. |
 | Audit | The record includes venue, actor, action, target and timestamp. Operational audit entries commit with their corresponding business change. |
 
 The Django models and migrations define the schema. Order and payment timestamps remain timezone-aware. Reports convert them to Africa/Mogadishu business dates.

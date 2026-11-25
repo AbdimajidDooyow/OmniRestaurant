@@ -80,7 +80,8 @@ Vite proxies `/api` to Django. PostgreSQL binds to `127.0.0.1:5432` and uses the
 2. In **Table service**, create an order for that guest session. Add dishes, quantities, modifiers and notes, save the draft and send it to the kitchen.
 3. In **Kitchen display**, start preparation and mark the ticket ready. In **Table service**, mark the order served.
 4. In **Cashier**, generate a full bill, divide it equally or assign each line to a bill number. Enter a fixed or percentage discount if applicable. The backend calculates tax after discount.
-5. Pay each balance using simulated cash, card or mobile payments. The floor plan releases the table after every order in that visit settles. Use **Reports** to inspect the resulting revenue, payment mix and audit activity.
+5. Pay each balance using simulated cash, card or mobile payments. For cash, enter the amount received and hand back the calculated change. Open **Receipts** from a bill to see its payment references and tender details. Use **Include paid** to find settled bills.
+6. The floor plan releases the table after every order in that visit settles. Hosts can also end an active visit that has no orders. Use **Reports** to inspect revenue, payment mix and audit activity. Date filters accept up to 366 inclusive dates through today in Mogadishu.
 
 The manager can perform the whole demonstration in one session. Separate browser profiles allow simultaneous role-specific logins.
 
@@ -101,7 +102,10 @@ From the repository root:
 .\backend\.venv\Scripts\python.exe backend/manage.py check
 .\backend\.venv\Scripts\python.exe backend/manage.py makemigrations --check --dry-run
 .\backend\.venv\Scripts\python.exe backend/manage.py migrate --check
-.\backend\.venv\Scripts\python.exe backend/manage.py test operations
+.\backend\.venv\Scripts\python.exe backend/manage.py spectacular --validate --fail-on-warn --file "$env:TEMP\omni-schema.yaml"
+Push-Location backend
+.\.venv\Scripts\python.exe manage.py test
+Pop-Location
 Push-Location frontend
 npm.cmd run lint
 npx.cmd --no-install tsc -b
@@ -119,4 +123,5 @@ Django tests create a separate PostgreSQL test database. The Playwright test use
 - [API request examples](docs/api-examples.md)
 - [Assessment compliance matrix](docs/compliance.md)
 - [Known limitations](docs/limitations.md)
+- [Final quality audit](docs/FINAL-QUALITY-AUDIT.md)
 - [Checklist and test results](TASK.md)

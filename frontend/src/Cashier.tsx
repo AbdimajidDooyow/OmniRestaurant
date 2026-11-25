@@ -1,5 +1,12 @@
 import { useState } from "react";
-import { money, useRows, useWrite, type Row } from "./data";
+import {
+  money,
+  useCollectionPage,
+  useRows,
+  useWrite,
+  when,
+  type Row,
+} from "./data";
 import {
   Badge,
   Button,
@@ -62,7 +69,7 @@ function Split({ order, close }: { order: Row; close: () => void }) {
               label={l.label + " · bill number"}
               name={"line" + l.id}
               type="number"
-              value={i + 1}
+              value={Math.min(i + 1, 50)}
               min={1}
               max={50}
             />
@@ -90,7 +97,10 @@ function Split({ order, close }: { order: Row; close: () => void }) {
 function Payment({ bill, close }: { bill: Row; close: () => void }) {
   const write = useWrite(),
     [reference] = useState(() => crypto.randomUUID()),
-    balance = (Number(bill.total) - Number(bill.paid)).toFixed(2);
+    balance = (Number(bill.total) - Number(bill.paid)).toFixed(2),
+    [method, setMethod] = useState("cash"),
+    [amount, setAmount] = useState(balance),
+    [tendered, setTendered] = useState(balance);
   return (
     <Dialog title={"Payment · bill #" + bill.id} close={close}>
       <p>
@@ -104,29 +114,118 @@ function Payment({ bill, close }: { bill: Row; close: () => void }) {
             bill: bill.id,
             reference,
             amount: f.get("amount"),
-            method: f.get("method"),
+            method,
+            ...(method === "cash" ? { tendered: f.get("tendered") } : {}),
           })
         }
       >
-        <Input
-          name="amount"
-          type="number"
-          label="Amount"
-          value={balance}
-          max={Number(balance)}
-          min={0.01}
-          step="0.01"
-        />
-        <Select
-          label="Payment method"
-          name="method"
-          options={[
-            ["cash", "Cash"],
-            ["card", "Card"],
-            ["mobile", "Mobile"],
-          ]}
-        />
+        <label>
+          Amount
+          <input
+            name="amount"
+            type="number"
+            required
+            value={amount}
+            max={Number(balance)}
+            min={0.01}
+            step="0.01"
+            onChange={(e) => {
+              if (tendered === amount) setTendered(e.target.value);
+              setAmount(e.target.value);
+            }}
+          />
+        </label>
+        <label>
+          Payment method
+          <select value={method} onChange={(e) => setMethod(e.target.value)}>
+            <option value="cash">Cash</option>
+            <option value="card">Card</option>
+            <option value="mobile">Mobile</option>
+          </select>
+        </label>
+        {method === "cash" ? (
+          <>
+            <label>
+              Cash received
+              <input
+                name="tendered"
+                type="number"
+                required
+                value={tendered}
+                min={Math.max(0.01, Number(amount))}
+                max={9999999999.99}
+                step="0.01"
+                onChange={(e) => setTendered(e.target.value)}
+              />
+            </label>
+            <p>
+              Change due{" "}
+              <b>{money(Math.max(0, Number(tendered) - Number(amount)))}</b>
+            </p>
+          </>
+        ) : (
+          <p>
+            {method === "card"
+              ? "Simulated card terminal"
+              : "Simulated mobile wallet"}{" "}
+            payment.
+          </p>
+        )}
       </Submit>
+    </Dialog>
+  );
+}
+
+function Receipts({ bill, close }: { bill: Row; close: () => void }) {
+  const payments = useCollectionPage("payments", "", { bill: String(bill.id) });
+  return (
+    <Dialog title={`Payment receipts · bill #${bill.id}`} close={close}>
+      <p>{bill.table_name} · Simulated payments</p>
+      {payments.rows.map((payment) => (
+        <article className="ticket" key={payment.id}>
+          <h3>
+            {money(payment.amount)} · {payment.method}
+          </h3>
+          <p>{when(payment.created_at)}</p>
+          <p style={{ overflowWrap: "anywhere" }}>
+            Reference {payment.reference}
+          </p>
+          {payment.tendered !== null && (
+            <p>
+              Cash received {money(payment.tendered)} · Change{" "}
+              {money(payment.change ?? "0")}
+            </p>
+          )}
+        </article>
+      ))}
+      {payments.navigation.pending && <p role="status">Loading receipts…</p>}
+      {!payments.navigation.pending && !payments.rows.length && (
+        <p>No payment receipts on this page.</p>
+      )}
+      {(payments.navigation.page > 1 || payments.navigation.hasNext) && (
+        <div className="actions">
+          <Button
+            disabled={
+              payments.navigation.page === 1 || payments.navigation.pending
+            }
+            onClick={() =>
+              payments.navigation.change(payments.navigation.page - 1)
+            }
+          >
+            Previous
+          </Button>
+          <Button
+            disabled={
+              !payments.navigation.hasNext || payments.navigation.pending
+            }
+            onClick={() =>
+              payments.navigation.change(payments.navigation.page + 1)
+            }
+          >
+            Next
+          </Button>
+        </div>
+      )}
     </Dialog>
   );
 }
@@ -138,7 +237,8 @@ export default function Cashier() {
       (o) => o.status === "SERVED" && !bills.some((b) => b.order === o.id),
     );
   const [split, setSplit] = useState<Row>(),
-    [pay, setPay] = useState<Row>();
+    [pay, setPay] = useState<Row>(),
+    [receipt, setReceipt] = useState<Row>();
   return (
     <>
       <Title
@@ -211,16 +311,26 @@ export default function Cashier() {
               money(b.total),
               money(Number(b.total) - Number(b.paid)),
               <Badge key="status" value={b.status} />,
-              b.status !== "PAID" && (
-                <Button variant="outline" onClick={() => setPay(b)}>
-                  Take payment
-                </Button>
-              ),
+              <div className="actions" key="actions">
+                {b.status !== "PAID" && (
+                  <Button variant="outline" onClick={() => setPay(b)}>
+                    Take payment
+                  </Button>
+                )}
+                {Number(b.paid) > 0 && (
+                  <Button variant="outline" onClick={() => setReceipt(b)}>
+                    Receipts
+                  </Button>
+                )}
+              </div>,
             ])}
         />
       </Panel>
       {split && <Split order={split} close={() => setSplit(undefined)} />}{" "}
       {pay && <Payment bill={pay} close={() => setPay(undefined)} />}
+      {receipt && (
+        <Receipts bill={receipt} close={() => setReceipt(undefined)} />
+      )}
     </>
   );
 }

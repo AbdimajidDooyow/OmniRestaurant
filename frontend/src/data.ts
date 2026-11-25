@@ -17,6 +17,7 @@ export type Row = {
   guest: string;
   party: number;
   active: boolean;
+  has_orders: boolean;
   start: string;
   end: string;
   session: number;
@@ -45,6 +46,11 @@ export type Row = {
   action: string;
   target: string;
   actor: number;
+  amount: string;
+  method: string;
+  reference: string;
+  tendered: string | null;
+  change: string | null;
 };
 export type Line = {
   id: number;

@@ -1,5 +1,5 @@
 from collections import defaultdict
-from datetime import date, datetime, time, timedelta
+from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 from decimal import Decimal
 from django.db import connection, models, transaction, IntegrityError, OperationalError
@@ -58,16 +58,18 @@ Line = serializer(m.OrderLine, modifiers=LineOption(source='orderlinemodifier_se
 OrderData = serializer(m.Order, lines=Line(source='orderline_set',many=True,read_only=True),
                        table_name=s.CharField(source='session.table.name',read_only=True))
 TicketData = serializer(m.KitchenTicket, details=OrderData(source='order',read_only=True))
+PaymentData = serializer(m.Payment, change=s.DecimalField(max_digits=12, decimal_places=2, read_only=True, allow_null=True))
 RESOURCES = [
     ('tables',m.Table,ALL,True,serializer(m.Table,status=s.CharField(source='floor_status',read_only=True))),
     ('reservations',m.Reservation,{'host'},False,None),
-    ('sessions',m.GuestSession,{'host','waiter','cashier'},False,None),
+    ('sessions',m.GuestSession,{'host','waiter','cashier'},False,
+     serializer(m.GuestSession, has_orders=s.BooleanField(read_only=True))),
     ('categories',m.MenuCategory,{'waiter'},True,None), ('items',m.MenuItem,{'waiter'},True,None),
     ('modifiers',m.Modifier,{'waiter'},True,None), ('options',m.MenuItemModifier,{'waiter'},True,None),
     ('ingredients',m.Ingredient,set(),True,None), ('recipes',m.RecipeIngredient,set(),True,None),
     ('orders',m.Order,{'waiter','cashier'},False,OrderData),
     ('tickets',m.KitchenTicket,{'kitchen','waiter'},False,TicketData),
-    ('bills',m.Bill,{'cashier'},False,serializer(m.Bill, table_name=s.CharField(source='order.session.table.name', read_only=True))), ('payments',m.Payment,{'cashier'},False,None),
+    ('bills',m.Bill,{'cashier'},False,serializer(m.Bill, table_name=s.CharField(source='order.session.table.name', read_only=True))), ('payments',m.Payment,{'cashier'},False,PaymentData),
     ('movements',m.StockMovement,set(),False,None), ('audit',m.AuditLog,set(),False,None)
 ]
 
@@ -148,6 +150,8 @@ class Resource(viewsets.ReadOnlyModelViewSet):
             if getattr(self.request.user, 'role', None) == 'cashier':
                 qs = qs.filter(status__in=['SERVED', 'SETTLED'])
             qs = qs.select_related('session__table').prefetch_related('orderline_set__orderlinemodifier_set')
+        if qs.model == m.GuestSession:
+            qs = qs.annotate(has_orders=Exists(m.Order.objects.filter(session_id=OuterRef('pk'))))
         if qs.model == m.Bill:
             qs = qs.select_related('order__session__table')
         if qs.model == m.KitchenTicket:
@@ -179,6 +183,11 @@ class Catalog(mixins.CreateModelMixin,mixins.UpdateModelMixin,mixins.DestroyMode
         audit(self.request.user,'create',obj)
 
     def perform_update(self, serializer):
+        if isinstance(serializer.instance, m.Ingredient) and 'unit' in serializer.validated_data:
+            ingredient = serializer.instance
+            if serializer.validated_data['unit'] != ingredient.unit:
+                require(not ingredient.recipeingredient_set.exists() and not ingredient.stockmovement_set.exists(),
+                        'This unit is used by recipes or stock history. Create a new ingredient for a different unit.')
         if isinstance(serializer.instance,m.Table) and 'capacity' in serializer.validated_data:
             table = serializer.instance
             limit = serializer.validated_data['capacity']
@@ -208,6 +217,7 @@ def register(router):
 
 ACTIONS = {'reserve':('host',forms.ReservationForm),'accept':('host',forms.ReservationKey),
            'cancel':('host',forms.ReservationKey),'seat':('host',forms.SeatForm),
+           'release':('host',forms.SessionKey),
            'cart':('waiter',forms.CartForm),'confirm':('waiter',forms.OrderKey),'serve':('waiter',forms.OrderKey),
            'prepare':('kitchen',forms.OrderKey),'ready':('kitchen',forms.OrderKey),
            'split':('cashier',forms.SplitForm),'pay':('cashier',forms.PayForm)}
@@ -268,6 +278,15 @@ class ReportDates(s.Serializer):
     start = s.DateField(required=False)
     end = s.DateField(required=False)
 
+    def validate(self, data):
+        today = timezone.localdate(timezone=BUSINESS_ZONE)
+        end = data.get('end', today)
+        start = data.get('start', end - timedelta(days=min(6, end.toordinal() - 1)))
+        if start > today or end > today:
+            raise s.ValidationError('Report dates cannot be after today in Mogadishu.')
+        if start > end or (end - start).days > 365:
+            raise s.ValidationError('Choose an ordered date range of up to 366 days.')
+        return {'start': start, 'end': end}
 
 class Reports(GenericAPIView):
     serializer_class = ReportDates
@@ -278,14 +297,14 @@ class Reports(GenericAPIView):
     def get(self,request):
         form = ReportDates(data=request.query_params)
         form.is_valid(raise_exception=True)
-        end = form.validated_data.get('end', timezone.localdate(timezone=BUSINESS_ZONE))
-        start = form.validated_data.get('start',end - timedelta(days=min(6, end.toordinal() - 1)))
-        require(start <= end < date.max and (end-start).days <= 366,'Choose a range of up to one year.')
+        start, end = form.validated_data['start'], form.validated_data['end']
         scope = dict(restaurant=request.user.restaurant)
         first = datetime.combine(start, time.min, BUSINESS_ZONE)
         stop = datetime.combine(end + timedelta(days=1), time.min, BUSINESS_ZONE)
-        payments = m.Payment.objects.filter(**scope, created_at__gte=first, created_at__lt=stop)
-        completed = m.Order.objects.filter(**scope, status='SETTLED', updated_at__gte=first, updated_at__lt=stop)
+        now = timezone.now()
+        payments = m.Payment.objects.filter(**scope, created_at__gte=first, created_at__lt=stop, created_at__lte=now)
+        completed = m.Order.objects.filter(**scope, status='SETTLED', updated_at__gte=first,
+                                          updated_at__lt=stop, updated_at__lte=now)
         methods, daily = defaultdict(Decimal), defaultdict(Decimal)
         buckets = payments.annotate(day=TruncDate('created_at', tzinfo=BUSINESS_ZONE)).values('day', 'method').annotate(total=Sum('amount'))
         for bucket in buckets:

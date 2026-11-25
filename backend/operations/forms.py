@@ -3,7 +3,7 @@ from rest_framework import serializers as s
 
 
 def key(**kwargs):
-    return s.IntegerField(min_value=1, **kwargs)
+    return s.IntegerField(min_value=1, max_value=9223372036854775807, **kwargs)
 
 
 class ReservationForm(s.Serializer):
@@ -17,6 +17,10 @@ class ReservationForm(s.Serializer):
 
 class ReservationKey(s.Serializer):
     reservation = key()
+
+
+class SessionKey(s.Serializer):
+    session = key()
 
 
 class SeatForm(s.Serializer):
@@ -66,3 +70,17 @@ class PayForm(s.Serializer):
     method = s.ChoiceField(choices=['cash','card','mobile'])
     reference = s.UUIDField()
     amount = s.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.01'))
+    tendered = s.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.01'), required=False)
+
+    def validate(self, data):
+        if set(self.initial_data) - self.fields.keys():
+            raise s.ValidationError('Only simulated payment fields are accepted.')
+        tendered = data.get('tendered')
+        if data['method'] == 'cash':
+            # Legacy API callers may omit tender for exact-cash payments.
+            data['tendered'] = data['amount'] if tendered is None else tendered
+            if data['tendered'] < data['amount']:
+                raise s.ValidationError({'tendered': 'Cash received must cover the payment amount.'})
+        elif tendered is not None:
+            raise s.ValidationError({'tendered': 'Cash received applies only to cash payments.'})
+        return data

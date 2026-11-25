@@ -70,8 +70,10 @@ export function Panel({
 export function Grid({
   headers,
   rows,
+  rowKeys,
   navigation,
 }: {
+  rowKeys?: number[];
   navigation?: {
     page: number;
     hasNext: boolean;
@@ -91,14 +93,16 @@ export function Grid({
           <thead>
             <tr>
               {headers.map((h) => (
-                <th key={h}>{h}</th>
+                <th key={h} scope="col">
+                  {h}
+                </th>
               ))}
             </tr>
           </thead>
           <tbody>
             {(navigation ? rows : rows.slice(p * 10, p * 10 + 10)).map(
               (row, i) => (
-                <tr key={i}>
+                <tr key={rowKeys?.[navigation ? i : p * 10 + i] ?? i}>
                   {row.map((v, j) => (
                     <td key={j}>{v}</td>
                   ))}

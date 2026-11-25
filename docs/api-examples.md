@@ -33,6 +33,8 @@ Run against demo data with an available table and sufficient stock. Each busines
 
 - For a reservation, post `table`, `guest`, `party` and ISO-8601 `start` and `end` to `actions/reserve/`. Post its ID as `reservation` to `actions/accept/` and then `actions/seat/` within the booking window.
 - For item splits, send `mode="items"` and `groups` containing arrays of order-line IDs. Include each line exactly once.
-- For a partial payment, send an amount below the current outstanding balance. Use a fresh UUID for each distinct payment and check the bill balance before retrying an uncertain response.
-- For historical reports, pass inclusive date values such as `reports/?start=2026-11-01&end=2026-11-30`. The date boundary is Africa/Mogadishu.
+- For a partial payment, send an amount below the outstanding balance. For simulated cash, send `tendered` at or above `amount`. The receipt shows the difference as `change`. Exact cash callers can omit `tendered`.
+- Use a fresh UUID for each distinct payment. Retrying the same reference with identical payment details returns the original payment ID. Use `GET payments/{id}/` or `GET payments/?bill={id}` to retrieve receipts.
+- To release a table after guests leave without ordering, post the guest session ID as `session` to `actions/release/`. Active visits with any orders follow the normal settlement path.
+- For historical reports, pass inclusive dates such as `reports/?start=2026-11-01&end=2026-11-07`. The range may contain up to 366 dates through today in Africa/Mogadishu.
 - Unauthenticated requests return 401, forbidden roles return 403, and out-of-scope record IDs return 404. Invalid data and transitions return 400 with an `errors` payload.

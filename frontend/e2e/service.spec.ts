@@ -4,7 +4,7 @@ test("manager navigates the mobile workspace and filters reports", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.clock.setFixedTime(new Date("2026-11-24T21:15:00Z"));
+  await page.clock.setFixedTime(new Date("2020-01-01T21:15:00Z"));
   await page.goto("/");
   await page.getByLabel("Username").fill("demo.manager");
   await page.getByLabel("Password").fill("JuniperService26!");
@@ -12,12 +12,19 @@ test("manager navigates the mobile workspace and filters reports", async ({
   await expect(page.getByRole("heading", { name: "Floor plan" })).toBeVisible();
   await page.getByRole("button", { name: "Open navigation" }).click();
   await page.getByRole("link", { name: "Reports" }).click();
-  await expect(page.getByLabel("Through", { exact: true })).toHaveValue("2026-11-25");
+  const endDate = page.getByLabel("Through", { exact: true });
+  await expect(endDate).toHaveValue("2020-01-02");
+  await expect(endDate).toHaveAttribute("max", "2020-01-02");
+  await endDate.fill("2020-01-03");
+  await expect(page.getByRole("alert")).toHaveText(
+    "Choose dates through today in Mogadishu.",
+  );
   const audit = page.locator("section").filter({
     has: page.getByRole("heading", { name: "Recent audit activity" }),
   });
   const secondPage = page.waitForResponse(
-    (response) => response.url().includes("/audit/?page_size=10&page=2") && response.ok(),
+    (response) =>
+      response.url().includes("/audit/?page_size=10&page=2") && response.ok(),
   );
   await audit.getByRole("button", { name: "Next" }).click();
   await secondPage;
@@ -108,11 +115,33 @@ test("five staff roles complete a reservation through split settlement", async (
   for (const method of ["cash", "mobile"]) {
     await bills.first().getByRole("button", { name: "Take payment" }).click();
     await dialog.getByLabel("Payment method").selectOption(method);
+    if (method === "cash") {
+      const amount = Number(
+        await dialog.getByLabel("Amount", { exact: true }).inputValue(),
+      );
+      await dialog.getByLabel("Cash received").fill((amount + 10).toFixed(2));
+      await expect(dialog.getByText("$10.00", { exact: true })).toBeVisible();
+    } else {
+      await expect(dialog.getByLabel("Cash received")).toHaveCount(0);
+    }
     await dialog
       .getByRole("button", { name: "Confirm simulated payment" })
       .click();
     await expect(dialog).toHaveCount(0);
   }
+  await page.getByLabel("Include paid").check();
+  const paidRows = page
+    .getByRole("row")
+    .filter({ hasText: table })
+    .filter({ has: page.getByRole("button", { name: "Receipts" }) });
+  await expect(paidRows).toHaveCount(2);
+  await paidRows.nth(0).getByRole("button", { name: "Receipts" }).click();
+  await expect(dialog.getByText(/Reference [0-9a-f-]{36}/)).toBeVisible();
+  await expect(dialog.getByText(/Change \$10\.00/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await paidRows.nth(1).getByRole("button", { name: "Receipts" }).click();
+  await expect(dialog.getByText(/Reference [0-9a-f-]{36}/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).click();
   await signIn("manager");
   await page.getByRole("link", { name: "Host stand" }).click();
   await expect(tile).toContainText("available");

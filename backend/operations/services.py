@@ -199,13 +199,25 @@ def split(user, data):
 def pay(user, data):
     bill = owned(user, m.Bill, data['bill'])
     amount = data['amount']
+    tendered = data.get('tendered') if data['method'] == 'cash' else None
+    if data['method'] == 'cash' and tendered is None:
+        tendered = amount
+    existing = m.Payment.objects.filter(reference=data['reference'], restaurant=user.restaurant).first()
+    if existing:
+        previous_tender = existing.tendered
+        if existing.method == 'cash' and previous_tender is None:
+            previous_tender = existing.amount
+        require((existing.bill_id, existing.amount, existing.method, previous_tender)
+                == (bill.pk, amount, data['method'], tendered), 'Payment reference already used.')
+        return existing
     require(bill.status != 'PAID' and amount <= bill.total-bill.paid, 'Payment exceeds the outstanding balance.')
-    require(not m.Payment.objects.filter(reference=data['reference']).exists(), 'Payment reference already used.')
-    payment = bill.payment_set.create(restaurant=user.restaurant, amount=amount, method=data['method'], reference=data['reference'])
+    payment = bill.payment_set.create(restaurant=user.restaurant, amount=amount, method=data['method'],
+                                      reference=data['reference'], tendered=tendered)
     bill.paid += amount
     bill.status = 'PAID' if bill.paid == bill.total else 'PARTIALLY_PAID'
     bill.save()
     close_if_paid(bill.order)
+    audit(user, 'pay', payment)
     return payment
 
 
@@ -225,6 +237,11 @@ def execute(user, action, data):
         result.save()
     elif action == 'seat':
         result = seat(user, data)
+    elif action == 'release':
+        result = owned(user, m.GuestSession, data['session'])
+        require(result.active and not result.order_set.exists(), 'Only active visits without orders can be released.')
+        result.active = False
+        result.save()
     elif action == 'cart':
         result = save_cart(user, data)
     elif action in ('confirm','prepare','ready','serve'):
@@ -232,6 +249,6 @@ def execute(user, action, data):
     elif action == 'split':
         result = split(user, data)
     elif action == 'pay':
-        result = pay(user, data)
+        return pay(user, data)
     audit(user, action, result)
     return result

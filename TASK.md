@@ -425,6 +425,13 @@ Implement these transitions as controlled backend actions. Adapt reservation and
 - Live frontend, health, Swagger and Django Admin returned HTTP 200. The original PostgreSQL volume and working records were preserved. The browser suite used a separate database, which was removed after verification.
 - [Architecture](docs/architecture.md), [ER diagram](docs/database.md), [API examples](docs/api-examples.md) and [known limitations](docs/limitations.md) are complete for this audit.
 
+## Final quality audit — November 25, 2026
+
+- Rechecked F01–F12 and the acceptance scenarios. Added cashier receipts, cash received and change, and safe payment retries. Added manual release for visits without orders and protected historical ingredient units.
+- Reports enforce a 366-day inclusive range through today in Mogadishu at both layers. Reservation and order action rows keep their identity across refreshes.
+- Eighteen Django tests and two Chrome scenarios passed on isolated PostgreSQL. Django checks, migration checks, OpenAPI validation, frontend lint, TypeScript and the production build passed.
+- Applied the additive cash-tender migration to the existing local database and verified unchanged record counts and aggregate payments. The application is running locally. See the [final quality audit](docs/FINAL-QUALITY-AUDIT.md) for coverage and remaining limitations.
+
 ## Phase 7 — Production Deployment (Deferred)
 
 Do not execute this phase until explicitly requested.

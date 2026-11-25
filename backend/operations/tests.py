@@ -69,8 +69,11 @@ class WorkflowTests(TestCase):
         baseline=self.staff('manager').get('/api/v1/reports/').data
         ref=str(uuid4())
         self.act('cashier','pay',bill=bills[0].pk,amount='0.01',method='cash',reference=ref)
+        partial_report = self.staff('manager').get('/api/v1/reports/').data
+        self.assertEqual(partial_report['revenue'], baseline['revenue'] + Decimal('0.01'))
+        self.assertEqual(partial_report['completed'], baseline['completed'])
         self.assertEqual(m.Bill.objects.get(pk=bills[0].pk).status,'PARTIALLY_PAID')
-        self.act('cashier','pay',status=400,bill=bills[0].pk,amount='0.01',method='cash',reference=ref)
+        self.act('cashier','pay',bill=bills[0].pk,amount='0.01',method='cash',reference=ref)
         for b in bills:
             self.assertEqual(self.table.status,'OCCUPIED')
             b.refresh_from_db()
@@ -186,24 +189,78 @@ class WorkflowTests(TestCase):
         self.act('cashier', 'split', order=order, mode='full')
         bill = m.Bill.objects.get(order=order)
         payment = self.act('cashier', 'pay', bill=bill.pk, amount=bill.total, method='card', reference=str(uuid4()))
-        boundary = datetime(2040, 5, 10, 21, tzinfo=utc_timezone.utc)
+        boundary = datetime(2020, 5, 10, 21, tzinfo=utc_timezone.utc)
         m.Payment.objects.filter(pk=payment).update(created_at=boundary)
         m.Order.objects.filter(pk=order).update(updated_at=boundary)
         previous = boundary - timedelta(microseconds=1)
         m.Payment.objects.filter(pk=payment).update(created_at=previous)
         client = self.staff('manager')
-        before = client.get('/api/v1/reports/?start=2040-05-10&end=2040-05-10').data
-        self.assertEqual(before['daily'], {'2040-05-10': bill.total})
+        before = client.get('/api/v1/reports/?start=2020-05-10&end=2020-05-10').data
+        self.assertEqual(before['daily'], {'2020-05-10': bill.total})
         self.assertEqual(before['completed'], 0)
         m.Payment.objects.filter(pk=payment).update(created_at=boundary)
-        after = client.get('/api/v1/reports/?start=2040-05-11&end=2040-05-11').data
-        self.assertEqual(after['daily'], {'2040-05-11': bill.total})
+        after = client.get('/api/v1/reports/?start=2020-05-11&end=2020-05-11').data
+        self.assertEqual(after['daily'], {'2020-05-11': bill.total})
         self.assertEqual(after['methods'], {'card': bill.total})
         self.assertEqual(after['completed'], 1)
         self.assertEqual(after['average'], bill.total)
         outsider = APIClient()
         outsider.force_authenticate(User.objects.create_user('other-manager', restaurant=self.other, role='manager'))
-        self.assertEqual(outsider.get('/api/v1/reports/?start=2040-05-11&end=2040-05-11').data['revenue'], 0)
+        self.assertEqual(outsider.get('/api/v1/reports/?start=2020-05-11&end=2020-05-11').data['revenue'], 0)
+
+    def test_report_validates_both_bounds_and_empty_range(self):
+        from .api import BUSINESS_ZONE
+
+        today = timezone.localdate(timezone=BUSINESS_ZONE)
+        future = today + timedelta(days=1)
+        client = self.staff('manager')
+        for params in (
+            {'start': future}, {'end': future}, {'start': today, 'end': today - timedelta(days=1)},
+            {'start': today - timedelta(days=366), 'end': today}, {'start': 'invalid'},
+        ):
+            response = client.get('/api/v1/reports/', params)
+            self.assertEqual(response.status_code, 400, response.data)
+        empty = client.get('/api/v1/reports/', {'start': '2020-01-01', 'end': '2020-01-01'}).data
+        self.assertEqual(empty, dict(revenue=0, completed=0, average=0, methods={}, daily={}, popular=[]))
+
+    def test_cash_receipt_and_idempotent_retry_after_settlement(self):
+        order = self.draft()
+        self.complete(order)
+        self.act('cashier', 'split', order=order, mode='full')
+        bill = m.Bill.objects.get(order=order)
+        details = dict(bill=bill.pk, amount=str(bill.total), method='cash', reference=str(uuid4()))
+        self.act('cashier', 'pay', status=400, **details, tendered='0.01')
+        self.act('cashier', 'pay', status=400, **{**details, 'method': 'mobile'}, tendered=str(bill.total))
+        self.act('cashier', 'pay', status=400, **details, card_number='fictional')
+        tendered = bill.total + Decimal('10.25')
+        receipt = self.act('cashier', 'pay', **details, tendered=str(tendered))
+        self.assertEqual(self.act('cashier', 'pay', **details, tendered=str(tendered)), receipt)
+        self.act('cashier', 'pay', status=400, **details, tendered=str(tendered + 1))
+        self.assertEqual(bill.payment_set.count(), 1)
+        response = self.staff('cashier').get(f'/api/v1/payments/{receipt}/')
+        self.assertEqual(response.data['change'], '10.25')
+        self.assertEqual(response.data['tendered'], str(tendered))
+        self.assertEqual(m.AuditLog.objects.filter(action='pay', target=f'payment #{receipt}').count(), 1)
+        self.assertEqual(self.staff('host').get(f'/api/v1/payments/{receipt}/').status_code, 403)
+        other = APIClient()
+        other.force_authenticate(User.objects.create_user('other-cashier', restaurant=self.other, role='cashier'))
+        self.assertEqual(other.get(f'/api/v1/payments/{receipt}/').status_code, 404)
+
+    def test_host_can_release_only_empty_active_visit(self):
+        visit = self.act('host','seat',table=self.table.pk,guest='Robin',party=2)
+        self.act('waiter','release',status=403,session=visit)
+        self.act('host','release',session=visit)
+        self.assertEqual(self.table.status, 'AVAILABLE')
+        self.act('host','release',status=400,session=visit)
+        order = self.draft()
+        self.act('host','release',status=400,session=m.Order.objects.get(pk=order).session_id)
+        self.assertEqual(self.table.status, 'OCCUPIED')
+
+    def test_catalog_preserves_used_ingredient_units(self):
+        response = self.staff('manager').patch(
+            f'/api/v1/ingredients/{self.recipe.ingredient_id}/', {'unit': 'different'}, format='json',
+        )
+        self.assertEqual(response.status_code, 400)
 
     def test_operational_filters_and_staff_visibility(self):
         order = self.draft()
@@ -268,14 +325,21 @@ class ConcurrentPaymentTest(TransactionTestCase):
         call_command('seed_demo',stdout=StringIO())
         bill=m.Bill.objects.get(status='UNPAID')
         gate=Barrier(2)
-        def charge(_):
+        def charge(details):
+            amount, reference = details
             try:
                 client=APIClient()
                 client.force_authenticate(User.objects.get(username='demo.cashier'))
                 gate.wait(timeout=10)
-                return client.post('/api/v1/actions/pay/',dict(bill=bill.pk,amount=str(bill.total),reference=str(uuid4()),method='cash'),format='json').status_code
+                return client.post('/api/v1/actions/pay/',dict(bill=bill.pk,amount=str(amount),reference=reference,method='cash'),format='json').status_code
             finally:
                 connections.close_all()
         with ThreadPoolExecutor(max_workers=2) as workers:
-            self.assertEqual(sorted(workers.map(charge,range(2))),[200,400])
-        self.assertEqual(bill.payment_set.count(),1)
+            partial = Decimal('0.01')
+            retry_reference = str(uuid4())
+            self.assertEqual(list(workers.map(charge, [(partial, retry_reference)] * 2)), [200, 200])
+            remaining = bill.total - partial
+            self.assertEqual(sorted(workers.map(charge, [(remaining, str(uuid4())) for _ in range(2)])), [200, 400])
+        self.assertEqual(bill.payment_set.count(), 2)
+        bill.refresh_from_db()
+        self.assertEqual(bill.paid, bill.total)

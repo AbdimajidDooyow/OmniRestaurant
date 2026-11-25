@@ -129,6 +129,7 @@ export default function Host() {
         <Grid
           headers={["Guest", "Table", "Arrival", "Party", "Status", "Actions"]}
           navigation={bookings.navigation}
+          rowKeys={bookings.rows.map((booking) => booking.id)}
           rows={bookings.rows.map((b) => [
             b.guest,
             tables.find((t) => t.id === b.table)?.name,
@@ -185,6 +186,13 @@ export default function Host() {
                 </p>
               )}
               <div className="formend">
+                {visit && !visit.has_orders && (
+                  <Action
+                    label="Release visit without orders"
+                    command="release"
+                    data={{ session: visit.id }}
+                  />
+                )}
                 {selected?.status === "AVAILABLE" && (
                   <Button onClick={() => setDialog("Walk-in seating")}>
                     Seat walk-in

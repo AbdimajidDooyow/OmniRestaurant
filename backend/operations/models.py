@@ -170,10 +170,21 @@ class Payment(Record):
     amount = money()
     method = models.CharField(max_length=12)
     reference = models.UUIDField(unique=True)
+    tendered = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+
+    @property
+    def change(self):
+        return self.tendered - self.amount if self.tendered is not None else None
 
 
     class Meta:
-        constraints = [models.CheckConstraint(condition=models.Q(amount__gt=0), name='payment_amount_positive')]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(amount__gt=0), name='payment_amount_positive'),
+            models.CheckConstraint(
+                condition=models.Q(tendered__isnull=True) | models.Q(method='cash', tendered__gte=models.F('amount')),
+                name='payment_valid_cash_tender',
+            ),
+        ]
 
 
 class AuditLog(Record):

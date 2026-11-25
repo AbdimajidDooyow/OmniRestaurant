@@ -163,6 +163,9 @@ export default function Service() {
     sessions = useRows("sessions", { active: "true" }).data || [],
     tables = useRows("tables").data || [];
   const [editing, set] = useState<Row | null | undefined>();
+  const visibleOrders = orders.filter(
+    (order) => history || order.status !== "SETTLED",
+  );
   return (
     <>
       <Title
@@ -215,41 +218,40 @@ export default function Service() {
             "Status",
             "Actions",
           ]}
-          rows={orders
-            .filter((o) => history || o.status !== "SETTLED")
-            .map((o) => [
-              "#" + o.id,
-              o.table_name,
-              o.lines.map((l) => l.quantity + " × " + l.label).join(", "),
-              money(
-                o.lines.reduce(
-                  (v, l) => v + Number(l.unit_price) * l.quantity,
-                  0,
-                ),
+          rowKeys={visibleOrders.map((order) => order.id)}
+          rows={visibleOrders.map((o) => [
+            "#" + o.id,
+            o.table_name,
+            o.lines.map((l) => l.quantity + " × " + l.label).join(", "),
+            money(
+              o.lines.reduce(
+                (v, l) => v + Number(l.unit_price) * l.quantity,
+                0,
               ),
-              <Badge key="status" value={o.status} />,
-              <div key="actions" className="actions">
-                {o.status === "DRAFT" && (
-                  <>
-                    <Button variant="ghost" onClick={() => set(o)}>
-                      Edit
-                    </Button>
-                    <Action
-                      label="Send to kitchen"
-                      command="confirm"
-                      data={{ order: o.id }}
-                    />
-                  </>
-                )}
-                {o.status === "READY" && (
+            ),
+            <Badge key="status" value={o.status} />,
+            <div key="actions" className="actions">
+              {o.status === "DRAFT" && (
+                <>
+                  <Button variant="ghost" onClick={() => set(o)}>
+                    Edit
+                  </Button>
                   <Action
-                    label="Mark served"
-                    command="serve"
+                    label="Send to kitchen"
+                    command="confirm"
                     data={{ order: o.id }}
                   />
-                )}
-              </div>,
-            ])}
+                </>
+              )}
+              {o.status === "READY" && (
+                <Action
+                  label="Mark served"
+                  command="serve"
+                  data={{ order: o.id }}
+                />
+              )}
+            </div>,
+          ])}
         />
       </Panel>
       {editing !== undefined && (
