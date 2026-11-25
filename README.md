@@ -85,6 +85,12 @@ Vite proxies `/api` to Django. PostgreSQL binds to `127.0.0.1:5432` and uses the
 
 The manager can perform the whole demonstration in one session. Separate browser profiles allow simultaneous role-specific logins.
 
+## Retire and restore records
+
+In **Menu admin**, use **Archive** to retire a table, category, item, ingredient, modifier, recipe entry, or option link. Use the **Record status** filter to find archived records and restore them. Archived records retain their original IDs and names. Existing service and financial records continue to refer to them.
+
+Active visits, current or upcoming reservations, unsettled orders, and active catalog dependencies can block archiving. Resolve the dependency listed in the confirmation dialog and retry. Permanent deletion also checks historical references and ingredient stock. For recipe and option links, restore archived parent records before restoring the link.
+
 ## Data model and API
 
 - **Accounts** contain restaurants and custom users. Staff role and restaurant membership are checked on the server. JWT login, refresh, logout and profile endpoints live under `/api/v1/auth/`. Logout blacklists the refresh token. Access tokens expire after five minutes.

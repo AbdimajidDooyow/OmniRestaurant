@@ -7,15 +7,16 @@ from django.db.models import Sum, Exists, OuterRef, Value, When, Case, CharField
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 from rest_framework import serializers as s, viewsets, filters, mixins
+from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, BasePermission
 from rest_framework.response import Response
 from rest_framework.generics import GenericAPIView
 from rest_framework.views import exception_handler
 from django_filters import rest_framework as df
 from rest_framework.pagination import PageNumberPagination
-from drf_spectacular.utils import extend_schema, inline_serializer
-from . import models as m, forms
-from .services import execute, audit, cents, require
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view, inline_serializer
+from . import availability, catalog, models as m, forms
+from .services import execute, audit, cents, require, owned
 
 BUSINESS_ZONE = ZoneInfo('Africa/Mogadishu')
 
@@ -39,12 +40,33 @@ class StaffPermission(BasePermission):
 
 
 class TenantSerializer(s.ModelSerializer):
+    def validate(self, data):
+        model = self.Meta.model
+        identity_fields = {
+            m.MenuItemModifier: ('item', 'modifier'),
+            m.RecipeIngredient: ('item', 'ingredient'),
+        }.get(model, ('name',) if issubclass(model, m.Named) else ())
+        if not identity_fields:
+            return data
+        fields = {key: data.get(key, getattr(self.instance, key, None)) for key in identity_fields}
+        duplicate = model.objects.filter(restaurant_id=self.context['request'].user.restaurant_id, **fields)
+        if self.instance:
+            duplicate = duplicate.exclude(pk=self.instance.pk)
+        existing = duplicate.first()
+        if existing:
+            message = 'An archived record already uses these values. Restore it or choose different values.' if existing.archived_at else 'A record already uses these values.'
+            raise s.ValidationError({'detail': message})
+        return data
+
     def get_fields(self):
         fields = super().get_fields()
         user = getattr(self.context.get('request'), 'user', None)
         for field in fields.values():
             if isinstance(field, s.PrimaryKeyRelatedField) and field.queryset is not None:
                 field.queryset = field.queryset.filter(restaurant_id=getattr(user,'restaurant_id',None))
+                if issubclass(field.queryset.model, m.Archivable):
+                    field.queryset = field.queryset.filter(archived_at__isnull=True)
+                    field.error_messages['does_not_exist'] = 'Choose an active record from this restaurant.'
         return fields
 
 
@@ -61,9 +83,11 @@ TicketData = serializer(m.KitchenTicket, details=OrderData(source='order',read_o
 PaymentData = serializer(m.Payment, change=s.DecimalField(max_digits=12, decimal_places=2, read_only=True, allow_null=True))
 RESOURCES = [
     ('tables',m.Table,ALL,True,serializer(m.Table,status=s.CharField(source='floor_status',read_only=True))),
-    ('reservations',m.Reservation,{'host'},False,None),
+    ('reservations',m.Reservation,{'host'},False,
+     serializer(m.Reservation, table_name=s.CharField(source='table.name', read_only=True))),
     ('sessions',m.GuestSession,{'host','waiter','cashier'},False,
-     serializer(m.GuestSession, has_orders=s.BooleanField(read_only=True))),
+     serializer(m.GuestSession, has_orders=s.BooleanField(read_only=True),
+                table_name=s.CharField(source='table.name', read_only=True))),
     ('categories',m.MenuCategory,{'waiter'},True,None), ('items',m.MenuItem,{'waiter'},True,None),
     ('modifiers',m.Modifier,{'waiter'},True,None), ('options',m.MenuItemModifier,{'waiter'},True,None),
     ('ingredients',m.Ingredient,set(),True,None), ('recipes',m.RecipeIngredient,set(),True,None),
@@ -93,7 +117,7 @@ class TenantFilterBackend(df.DjangoFilterBackend):
 
 
 class TableFilters(TenantFilters):
-    status = df.ChoiceFilter(field_name='floor_status', choices=[(v, v) for v in ('AVAILABLE', 'RESERVED', 'OCCUPIED')])
+    status = df.ChoiceFilter(field_name='floor_status', choices=[(v, v) for v in ('AVAILABLE', 'RESERVED', 'OCCUPIED', 'ARCHIVED')])
 
     class Meta:
         model = m.Table
@@ -144,14 +168,17 @@ class Resource(viewsets.ReadOnlyModelViewSet):
             occupied = m.GuestSession.objects.filter(table_id=OuterRef('pk'), active=True)
             booked = m.Reservation.objects.filter(table_id=OuterRef('pk'),status__in=['PENDING','CONFIRMED'],
                                                    start__lte=now,end__gt=now)
-            qs = qs.annotate(floor_status=Case(When(Exists(occupied),then=Value('OCCUPIED')),
+            qs = qs.annotate(floor_status=Case(When(archived_at__isnull=False,then=Value('ARCHIVED')),
+                             When(Exists(occupied),then=Value('OCCUPIED')),
                              When(Exists(booked),then=Value('RESERVED')),default=Value('AVAILABLE'),output_field=CharField()))
         if qs.model == m.Order:
             if getattr(self.request.user, 'role', None) == 'cashier':
                 qs = qs.filter(status__in=['SERVED', 'SETTLED'])
             qs = qs.select_related('session__table').prefetch_related('orderline_set__orderlinemodifier_set')
         if qs.model == m.GuestSession:
-            qs = qs.annotate(has_orders=Exists(m.Order.objects.filter(session_id=OuterRef('pk'))))
+            qs = qs.select_related('table').annotate(has_orders=Exists(m.Order.objects.filter(session_id=OuterRef('pk'))))
+        if qs.model == m.Reservation:
+            qs = qs.select_related('table')
         if qs.model == m.Bill:
             qs = qs.select_related('order__session__table')
         if qs.model == m.KitchenTicket:
@@ -159,14 +186,60 @@ class Resource(viewsets.ReadOnlyModelViewSet):
         return qs
 
 
+@extend_schema_view(list=extend_schema(parameters=[
+    OpenApiParameter('archived', str, enum=['false', 'true', 'all'], description='Manager catalog view. Defaults to operational records.'),
+]))
 class Catalog(mixins.CreateModelMixin,mixins.UpdateModelMixin,mixins.DestroyModelMixin,Resource):
+    def get_queryset(self):
+        qs = super().get_queryset()
+        manager = getattr(self.request.user, 'role', None) == 'manager'
+        if manager and self.action == 'list':
+            archived = self.request.query_params.get('archived')
+            if archived in ('true', 'false'):
+                return qs.filter(archived_at__isnull=archived == 'false')
+            if archived == 'all':
+                return qs
+            if archived is not None:
+                raise s.ValidationError({'archived': 'Choose false, true or all.'})
+        if manager and self.action != 'list':
+            return qs
+        qs = qs.filter(archived_at__isnull=True)
+        for field in qs.model._meta.fields:
+            if field.is_relation and issubclass(field.related_model, m.Archivable):
+                qs = qs.filter(**{field.name + '__archived_at__isnull': True})
+        return qs
+
     @transaction.atomic
     def destroy(self, request, *args, **kwargs):
         m.Restaurant.objects.select_for_update().get(pk=request.user.restaurant_id)
         obj = self.get_object()
         audit(request.user,'remove',obj)
-        obj.delete()
+        catalog.delete_catalog_record(obj)
         return Response(status=204)
+
+    @action(detail=True, methods=['post'])
+    @extend_schema(request=None)
+    def archive(self, request, *args, **kwargs):
+        return self.set_archived(request, True)
+
+    @action(detail=True, methods=['post'])
+    @extend_schema(request=None)
+    def restore(self, request, *args, **kwargs):
+        return self.set_archived(request, False)
+
+    @transaction.atomic
+    def set_archived(self, request, archived):
+        m.Restaurant.objects.select_for_update().get(pk=request.user.restaurant_id)
+        obj = self.get_object()
+        if (obj.archived_at is not None) != archived:
+            if archived:
+                catalog.ensure_removable(obj)
+            else:
+                catalog.ensure_active_parents(obj)
+            obj.archived_at = timezone.now() if archived else None
+            obj.save(update_fields=['archived_at', 'updated_at'])
+            audit(request.user, 'archive' if archived else 'restore', obj)
+        return Response(self.get_serializer(obj).data)
 
     @transaction.atomic
     def create(self, request, *args, **kwargs):
@@ -183,6 +256,13 @@ class Catalog(mixins.CreateModelMixin,mixins.UpdateModelMixin,mixins.DestroyMode
         audit(self.request.user,'create',obj)
 
     def perform_update(self, serializer):
+        require(serializer.instance.archived_at is None, 'Restore this record before editing it.')
+        if isinstance(serializer.instance, (m.MenuItemModifier, m.RecipeIngredient)):
+            if any(field in serializer.validated_data for field in ('item', 'modifier', 'ingredient')):
+                catalog.ensure_removable(serializer.instance)
+        if isinstance(serializer.instance, m.MenuItem) and serializer.validated_data.get('available') is False:
+            require(not serializer.instance.orderline_set.filter(order__status='DRAFT').exists(),
+                    'This dish is on a draft order. Update the draft before marking the dish unavailable.')
         if isinstance(serializer.instance, m.Ingredient) and 'unit' in serializer.validated_data:
             ingredient = serializer.instance
             if serializer.validated_data['unit'] != ingredient.unit:
@@ -234,6 +314,44 @@ class Action(GenericAPIView):
         result = execute(request.user,self.command,form.validated_data)
         return Response({'id':result.pk})
 
+
+class AvailabilityWindow(s.Serializer):
+    kind = s.ChoiceField(choices=['occupied', 'reservation'])
+    start = s.DateTimeField()
+    end = s.DateTimeField(allow_null=True)
+
+
+class TableAvailabilityData(s.Serializer):
+    table = s.IntegerField()
+    available = s.BooleanField()
+    capacity = s.IntegerField()
+    capacity_ok = s.BooleanField()
+    expected_start = s.DateTimeField(allow_null=True)
+    conflicts = AvailabilityWindow(many=True)
+    occupied = AvailabilityWindow(allow_null=True)
+
+
+class TableAvailability(GenericAPIView):
+    serializer_class = forms.AvailabilityForm
+    permission_classes = [StaffPermission]
+    roles = {'host'}
+    allowed_staff_methods = ['GET']
+
+    @extend_schema(parameters=[forms.AvailabilityForm], responses=TableAvailabilityData(many=True))
+    def get(self, request):
+        form = self.get_serializer(data=request.query_params)
+        form.is_valid(raise_exception=True)
+        data = form.validated_data
+        now = timezone.now()
+        availability.validate_window(data['start'], data['end'], now)
+        reservation_id = data.get('reservation')
+        if reservation_id is not None:
+            reservation = owned(request.user, m.Reservation, reservation_id)
+            require(reservation.status in availability.OPEN_BOOKINGS, 'Only open reservations can be edited.')
+        tables = m.Table.objects.filter(restaurant=request.user.restaurant, archived_at__isnull=True).order_by('name', 'pk')
+        tables = availability.schedules(tables, data['start'], reservation_id)
+        results = [availability.check(table, data['start'], data['end'], data['party'], now) for table in tables]
+        return Response(TableAvailabilityData(results, many=True).data)
 
 class MeForm(s.Serializer):
     username = s.CharField()

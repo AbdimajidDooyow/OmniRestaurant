@@ -17,6 +17,7 @@ export type Row = {
   guest: string;
   party: number;
   active: boolean;
+  archived_at: string | null;
   has_orders: boolean;
   start: string;
   end: string;

@@ -20,6 +20,20 @@ import {
   Title,
 } from "./shared";
 type Field = [keyof Row, string, string];
+type CatalogAction = "archive" | "restore" | "delete";
+const actionLabels = {
+  archive: "Archive",
+  restore: "Restore",
+  delete: "Delete permanently",
+};
+const actionDescriptions = {
+  archive:
+    "Archiving removes it from operational screens. Its history is kept and you can restore it later.",
+  restore:
+    "Restoring makes the record available for operational use again. A dish keeps its previous availability setting.",
+  delete:
+    "Permanent deletion cannot be undone. The server checks for active use, linked records and stock before deleting.",
+};
 const tabs: Record<string, [string, Field[]]> = {
   items: [
     "Menu items",
@@ -112,7 +126,12 @@ function Editor({
               label={label}
               name={key}
               value={String(row?.[key] ?? "")}
-              options={refs[kind].map((i) => [i.id, i.name])}
+              options={refs[kind]
+                .filter((i) => !i.archived_at || i.id === row?.[key])
+                .map((i) => [
+                  i.id,
+                  i.name + (i.archived_at ? " (archived)" : ""),
+                ])}
             />
           ) : kind === "bool" ? (
             <Select
@@ -145,14 +164,19 @@ export default function Catalog({ me }: { me: Me }) {
   const [tab, setTab] = useState("items"),
     [edit, setEdit] = useState<Row | null | undefined>(),
     [query, search] = useState(""),
-    [remove, setRemove] = useState<Row>(),
+    [lifecycle, setLifecycle] = useState<{
+      row: Row;
+      action: CatalogAction;
+      resource: string;
+    }>(),
+    [archived, setArchived] = useState("false"),
     [settings, setSettings] = useState(false);
-  const collection = useCollectionPage(tab, query),
+  const collection = useCollectionPage(tab, query, { archived }),
     refs: Record<string, Row[]> = {
-      items: useRows("items").data || [],
-      categories: useRows("categories").data || [],
-      modifiers: useRows("modifiers").data || [],
-      ingredients: useRows("ingredients").data || [],
+      items: useRows("items", { archived: "all" }).data || [],
+      categories: useRows("categories", { archived: "all" }).data || [],
+      modifiers: useRows("modifiers", { archived: "all" }).data || [],
+      ingredients: useRows("ingredients", { archived: "all" }).data || [],
     },
     write = useWrite(),
     fields = tabs[tab][1];
@@ -193,17 +217,31 @@ export default function Catalog({ me }: { me: Me }) {
       <Panel
         title={tabs[tab][0]}
         aside={
-          <input
-            aria-label="Search records"
-            placeholder="Search records"
-            value={query}
-            onChange={(e) => search(e.target.value)}
-          />
+          <div className="actions">
+            <input
+              aria-label="Search records"
+              placeholder="Search records"
+              value={query}
+              onChange={(e) => search(e.target.value)}
+            />
+            <label>
+              Record status
+              <select
+                value={archived}
+                onChange={(event) => setArchived(event.target.value)}
+              >
+                <option value="false">Active</option>
+                <option value="true">Archived</option>
+                <option value="all">All records</option>
+              </select>
+            </label>
+          </div>
         }
       >
         <Grid
-          headers={[...fields.map((f) => f[1]), "Actions"]}
+          headers={[...fields.map((f) => f[1]), "Record status", "Actions"]}
           navigation={collection.navigation}
+          rowKeys={collection.rows.map((row) => row.id)}
           rows={collection.rows.map((r) => [
             ...fields.map(([k, , t]) =>
               k === "stock" && Number(r.stock) <= Number(r.low_threshold) ? (
@@ -214,12 +252,35 @@ export default function Catalog({ me }: { me: Me }) {
                 display(r, k, t)
               ),
             ),
+            <Badge
+              key="record-status"
+              value={r.archived_at ? "ARCHIVED" : "ACTIVE"}
+            />,
             <div className="actions" key="actions">
-              <Button variant="outline" onClick={() => setEdit(r)}>
-                Edit
+              {!r.archived_at && (
+                <Button variant="outline" onClick={() => setEdit(r)}>
+                  Edit
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                onClick={() =>
+                  setLifecycle({
+                    row: r,
+                    action: r.archived_at ? "restore" : "archive",
+                    resource: tab,
+                  })
+                }
+              >
+                {r.archived_at ? "Restore" : "Archive"}
               </Button>
-              <Button variant="ghost" onClick={() => setRemove(r)}>
-                Remove
+              <Button
+                variant="ghost"
+                onClick={() =>
+                  setLifecycle({ row: r, action: "delete", resource: tab })
+                }
+              >
+                Delete permanently
               </Button>
             </div>,
           ])}
@@ -233,18 +294,26 @@ export default function Catalog({ me }: { me: Me }) {
           close={() => setEdit(undefined)}
         />
       )}
-      {remove && (
-        <Dialog title="Remove record" close={() => setRemove(undefined)}>
+      {lifecycle && (
+        <Dialog
+          title={actionLabels[lifecycle.action] + " record"}
+          close={() => setLifecycle(undefined)}
+        >
           <Submit
-            done={() => setRemove(undefined)}
-            label="Confirm removal"
-            run={() => write(tab + "/" + remove.id + "/", undefined, "DELETE")}
+            done={() => setLifecycle(undefined)}
+            label={actionLabels[lifecycle.action]}
+            run={() => {
+              const base = lifecycle.resource + "/" + lifecycle.row.id + "/";
+              return lifecycle.action === "delete"
+                ? write(base, undefined, "DELETE")
+                : write(base + lifecycle.action + "/", undefined, "POST");
+            }}
           >
             <p>
-              Remove {remove.name || "record #" + remove.id} from{" "}
-              {tabs[tab][0].toLowerCase()}? Records used in service history are
-              protected.
+              {actionLabels[lifecycle.action]}{" "}
+              {lifecycle.row.name || "record #" + lifecycle.row.id}?
             </p>
+            <p>{actionDescriptions[lifecycle.action]}</p>
           </Submit>
         </Dialog>
       )}

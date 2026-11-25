@@ -6,13 +6,16 @@ def key(**kwargs):
     return s.IntegerField(min_value=1, max_value=9223372036854775807, **kwargs)
 
 
-class ReservationForm(s.Serializer):
+class AvailabilityForm(s.Serializer):
     reservation = key(required=False)
-    table = key()
-    guest = s.CharField(max_length=100)
     party = s.IntegerField(min_value=1, max_value=500)
     start = s.DateTimeField()
     end = s.DateTimeField()
+
+
+class ReservationForm(AvailabilityForm):
+    table = key()
+    guest = s.CharField(max_length=100)
 
 
 class ReservationKey(s.Serializer):
@@ -28,6 +31,7 @@ class SeatForm(s.Serializer):
     table = key(required=False)
     guest = s.CharField(required=False, max_length=100)
     party = s.IntegerField(required=False, min_value=1, max_value=500)
+    duration_minutes = s.IntegerField(required=False, min_value=1, max_value=1440)
 
     def validate(self, data):
         if 'reservation' not in data and not {'guest','party','table'} <= data.keys():

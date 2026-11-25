@@ -69,6 +69,23 @@ test("five staff roles complete a reservation through split settlement", async (
   await dialog.getByLabel("Seats").fill("4");
   await dialog.getByRole("button", { name: "Save changes" }).click();
   await expect(dialog).toHaveCount(0);
+  const catalogTable = page.getByRole("row").filter({ hasText: table });
+  await catalogTable
+    .getByRole("button", { name: "Archive", exact: true })
+    .click();
+  await dialog.getByRole("button", { name: "Archive", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(catalogTable).toHaveCount(0);
+  await page.getByLabel("Record status").selectOption("true");
+  await expect(
+    catalogTable.getByText("archived", { exact: true }),
+  ).toBeVisible();
+  await catalogTable
+    .getByRole("button", { name: "Restore", exact: true })
+    .click();
+  await dialog.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(catalogTable).toHaveCount(0);
   await signIn("host");
   const tile = page
     .locator(".tile")
@@ -82,6 +99,32 @@ test("five staff roles complete a reservation through split settlement", async (
   await confirm("Seat guests", res);
   await page.reload();
   await expect(tile).toContainText("occupied");
+  await tile.click();
+  await dialog.getByRole("button", { name: "Reserve table" }).click();
+  const saveReservation = dialog.getByRole("button", {
+    name: "Save reservation",
+  });
+  await expect(dialog.getByText(/Next estimated start/).first()).toBeVisible();
+  await expect(saveReservation).toBeDisabled();
+  const arrival = dialog.getByLabel("Arrival");
+  const later = await arrival.evaluate((input) => {
+    const date = new Date((input as HTMLInputElement).value);
+    date.setDate(date.getDate() + 1);
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+      .toISOString()
+      .slice(0, 16);
+  });
+  await arrival.fill(later);
+  await expect(saveReservation).toBeEnabled();
+  await expect(
+    dialog.getByText(/Seating still requires actual release/),
+  ).toBeVisible();
+  await dialog.getByLabel("Party size").fill("5");
+  await expect(
+    dialog.getByText("Seats at most 4 guests.", { exact: true }).first(),
+  ).toBeVisible();
+  await expect(saveReservation).toBeDisabled();
+  await dialog.getByRole("button", { name: "Close" }).click();
   await signIn("waiter");
   await page.getByRole("button", { name: "New order" }).click();
   await dialog
@@ -145,6 +188,15 @@ test("five staff roles complete a reservation through split settlement", async (
   await signIn("manager");
   await page.getByRole("link", { name: "Host stand" }).click();
   await expect(tile).toContainText("available");
+  await tile.click();
+  await dialog.getByRole("button", { name: "Seat walk-in" }).click();
+  await dialog.getByLabel("Guest name").fill("Walk-in guest");
+  await dialog.getByLabel("Expected visit (minutes)").fill("25");
+  await dialog
+    .getByRole("button", { name: "Seat guests", exact: true })
+    .click();
+  await expect(dialog).toHaveCount(0);
+  await expect(tile).toContainText("occupied");
   await page.getByRole("link", { name: "Reports" }).click();
   await expect(
     page.getByRole("heading", { name: "Daily sales" }),

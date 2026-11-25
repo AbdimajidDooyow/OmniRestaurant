@@ -32,9 +32,12 @@ Post-Omni 'auth/logout/' @{refresh=$session.refresh} $auth
 Run against demo data with an available table and sufficient stock. Each business command returns the affected record ID. A collection response has `count`, `next`, `previous` and `results`. Page size defaults to 50 and is capped at 100. Follow `next` to read subsequent pages.
 
 - For a reservation, post `table`, `guest`, `party` and ISO-8601 `start` and `end` to `actions/reserve/`. Post its ID as `reservation` to `actions/accept/` and then `actions/seat/` within the booking window.
+- Hosts and managers can query `GET table-availability/?start=…&end=…&party=…` with URL-encoded timestamps. Pass the reservation ID as `reservation` when editing. The response includes capacity, conflicting windows and the next estimated start for the requested duration. The reservation write rechecks availability under the restaurant lock.
+- When seating a walk-in, pass `duration_minutes` to record its estimated departure. The default is 90 minutes. The estimate is used for planning and does not release the table.
 - For item splits, send `mode="items"` and `groups` containing arrays of order-line IDs. Include each line exactly once.
 - For a partial payment, send an amount below the outstanding balance. For simulated cash, send `tendered` at or above `amount`. The receipt shows the difference as `change`. Exact cash callers can omit `tendered`.
 - Use a fresh UUID for each distinct payment. Retrying the same reference with identical payment details returns the original payment ID. Use `GET payments/{id}/` or `GET payments/?bill={id}` to retrieve receipts.
 - To release a table after guests leave without ordering, post the guest session ID as `session` to `actions/release/`. Active visits with any orders follow the normal settlement path.
 - For historical reports, pass inclusive dates such as `reports/?start=2026-11-01&end=2026-11-07`. The range may contain up to 366 dates through today in Africa/Mogadishu.
 - Unauthenticated requests return 401, forbidden roles return 403, and out-of-scope record IDs return 404. Invalid data and transitions return 400 with an `errors` payload.
+- Managers can send `POST items/{id}/archive/` and `POST items/{id}/restore/` without a body. The same actions are available for tables, categories, ingredients, modifiers, recipes and options. Catalog lists accept `archived=false`, `archived=true` or `archived=all`. A permanent `DELETE` checks operational dependencies, linked history and stock before removing a record.

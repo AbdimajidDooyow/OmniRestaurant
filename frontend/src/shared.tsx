@@ -193,17 +193,19 @@ export function Submit({
   run,
   label = "Save changes",
   done,
+  disabled = false,
 }: {
   children?: ReactNode;
   run: (form: FormData) => Promise<unknown>;
   label?: string;
   done: () => void;
+  disabled?: boolean;
 }) {
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || disabled) return;
     const form = new FormData(e.currentTarget);
     setBusy(true);
     setError("");
@@ -224,7 +226,7 @@ export function Submit({
       {children}
       {error && <p role="alert">{error}</p>}
       <div className="formend">
-        <Button disabled={busy}>{busy ? "Saving…" : label}</Button>
+        <Button disabled={busy || disabled}>{busy ? "Saving…" : label}</Button>
       </div>
     </form>
   );

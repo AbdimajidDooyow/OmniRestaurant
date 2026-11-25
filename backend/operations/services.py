@@ -1,9 +1,11 @@
 from collections import defaultdict
+from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
 from . import models as m
+from . import availability
 
 CENT = Decimal('0.01')
 MAX_MONEY = Decimal('9999999999.99')
@@ -30,15 +32,23 @@ def audit(user, action, obj):
                               target=f'{obj._meta.model_name} #{obj.pk}')
 
 
+def scheduled_table(user, table_id, start, reservation_id=None):
+    tables = m.Table.objects.filter(restaurant=user.restaurant, pk=table_id)
+    table = availability.schedules(tables, start, reservation_id).first()
+    if table is None:
+        raise NotFound()
+    require(table.archived_at is None, 'This table is archived. Restore it before booking or seating.')
+    return table
+
+
 def reservation(user, data, pk=None):
-    table = owned(user, m.Table, data['table'])
     row = owned(user, m.Reservation, pk) if pk else m.Reservation(restaurant=user.restaurant)
     require(row.status in ('PENDING','CONFIRMED'), 'Only open reservations can be edited.')
-    require(data['end'] > max(data['start'], timezone.now()), 'Choose an end time after arrival and in the future.')
-    require(data['party'] <= table.capacity, 'Party exceeds table capacity.')
-    overlaps = table.reservation_set.exclude(pk=row.pk).filter(status__in=['PENDING','CONFIRMED'],
-                  start__lt=data['end'], end__gt=data['start'])
-    require(not overlaps.exists(), 'This table already has a reservation during that time.')
+    now = timezone.now()
+    availability.validate_window(data['start'], data['end'], now)
+    table = scheduled_table(user, data['table'], data['start'], pk)
+    result = availability.check(table, data['start'], data['end'], data['party'], now)
+    availability.require_available(table, result)
     for key in ('guest','party','start','end'):
         setattr(row, key, data[key])
     row.table = table
@@ -47,22 +57,26 @@ def reservation(user, data, pk=None):
 
 
 def seat(user, data):
+    now = timezone.now()
     res = owned(user, m.Reservation, data['reservation']) if data.get('reservation') else None
     if res:
-        require(res.status == 'CONFIRMED' and res.start <= timezone.now() < res.end,
-                'Seat confirmed reservations during their scheduled window.')
-        table, guest, party = res.table, res.guest, res.party
+        require(res.status == 'CONFIRMED', 'Only confirmed reservations can be seated.')
+        require(res.start <= now < res.end, availability.describe(availability.Window('reservation', res.start, res.end))
+                + ' Seat guests within this window.')
+        table_id, guest, party, expected_end = res.table_id, res.guest, res.party, res.end
     else:
-        table = owned(user, m.Table, data['table'])
-        guest, party = data['guest'], data['party']
-        require(table.status == 'AVAILABLE', 'Choose an available table.')
-    require(party <= table.capacity and not table.guestsession_set.filter(active=True).exists(),
-            'Table is occupied or too small.')
+        table_id, guest, party = data['table'], data['guest'], data['party']
+        expected_end = now + timedelta(minutes=data.get('duration_minutes', availability.DEFAULT_VISIT_MINUTES))
+    table = scheduled_table(user, table_id, now, res.pk if res else None)
+    if table.active_visits:
+        active = availability.occupied_window(table.active_visits[0], now)
+        raise ValidationError({'table': availability.describe(active) + ' The visit must be released before seating.'})
+    availability.require_available(table, availability.check(table, now, expected_end, party, now))
     if res:
         res.status = 'SEATED'
         res.save()
     return m.GuestSession.objects.create(restaurant=user.restaurant, table=table, reservation=res,
-                                         guest=guest, party=party)
+                                         guest=guest, party=party, expected_end=expected_end)
 
 
 def save_cart(user, data):
@@ -78,9 +92,11 @@ def save_cart(user, data):
     subtotal = Decimal(0)
     for entry in data['lines']:
         item = owned(user, m.MenuItem, entry['item'])
-        require(item.available, f'{item.name} is unavailable.')
+        require(item.archived_at is None and item.category.archived_at is None and item.available,
+                f'{item.name} is unavailable.')
         selected = entry.get('modifiers', [])
-        options = list(m.Modifier.objects.filter(menuitemmodifier__item=item, pk__in=selected))
+        options = list(m.Modifier.objects.filter(menuitemmodifier__item=item, pk__in=selected,
+                                                archived_at__isnull=True, menuitemmodifier__archived_at__isnull=True))
         require(len(options) == len(selected), 'Choose modifiers offered for this dish.')
         price = item.price + sum(option.price for option in options)
         subtotal += price * entry['quantity']
@@ -103,6 +119,8 @@ def advance(user, action, order):
         for line in order.orderline_set.select_related('item').prefetch_related('item__recipeingredient_set'):
             require(line.item.available, f'{line.label} is unavailable.')
             for recipe in line.item.recipeingredient_set.all():
+                if recipe.archived_at is not None:
+                    continue
                 needed[recipe.ingredient_id] += line.quantity * recipe.quantity
         for ingredient in m.Ingredient.objects.select_for_update().filter(pk__in=needed).order_by('pk'):
             qty = needed[ingredient.pk]
@@ -232,7 +250,10 @@ def execute(user, action, data):
         allowed = ['PENDING'] if action == 'accept' else ['PENDING','CONFIRMED']
         require(result.status in allowed, 'Reservation cannot make this transition.')
         if action == 'accept':
-            require(result.end > timezone.now(), 'This reservation has expired.')
+            now = timezone.now()
+            require(result.end > now, 'This reservation has expired.')
+            table = scheduled_table(user, result.table_id, result.start, result.pk)
+            availability.require_available(table, availability.check(table, result.start, result.end, result.party, now))
         result.status = 'CONFIRMED' if action == 'accept' else 'CANCELLED'
         result.save()
     elif action == 'seat':

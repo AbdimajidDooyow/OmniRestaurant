@@ -134,6 +134,131 @@ class WorkflowTests(TestCase):
         self.draft()
         self.act('host','seat',status=400,table=self.table.pk,guest='Kim',party=1)
 
+    def test_availability_explains_capacity_conflicts_and_next_full_window(self):
+        start = (timezone.now() + timedelta(days=2)).replace(microsecond=0)
+        first = dict(table=self.table.pk, guest='Taylor', party=2, start=start, end=start + timedelta(hours=1))
+        reservation = self.act('host', 'reserve', **first)
+        second = dict(first, start=start + timedelta(minutes=90), end=start + timedelta(hours=2))
+        self.act('host', 'reserve', **second)
+        host = self.staff('host')
+        params = dict(start=start.isoformat(), end=first['end'].isoformat(), party=2)
+
+        def result(**overrides):
+            response = host.get('/api/v1/table-availability/', {**params, **overrides})
+            self.assertEqual(response.status_code, 200, response.data)
+            return next(row for row in response.data if row['table'] == self.table.pk)
+
+        conflict = result()
+        self.assertFalse(conflict['available'])
+        self.assertEqual(conflict['conflicts'][0]['kind'], 'reservation')
+        self.assertEqual(conflict['expected_start'], second['end'].isoformat().replace('+00:00', 'Z'))
+        self.assertTrue(result(reservation=reservation)['available'])
+        self.assertFalse(result(party=7)['capacity_ok'])
+        self.assertTrue(result(start=first['end'].isoformat(), end=second['start'].isoformat())['available'])
+        self.assertEqual(self.staff('waiter').get('/api/v1/table-availability/', params).status_code, 403)
+        foreign_table = m.Table.objects.create(restaurant=self.other, capacity=4, name='Private')
+        self.assertNotIn(foreign_table.pk, [row['table'] for row in host.get('/api/v1/table-availability/', params).data])
+
+    def test_occupied_visit_estimates_never_release_a_table(self):
+        visit_id = self.act('host', 'seat', table=self.table.pk, guest='Taylor', party=2, duration_minutes=30)
+        visit = m.GuestSession.objects.get(pk=visit_id)
+        after = visit.expected_end
+        request = dict(table=self.table.pk, guest='Next guest', party=2,
+                       start=after, end=after + timedelta(hours=1))
+        self.act('host', 'reserve', status=400, **{**request, 'start': after - timedelta(minutes=1)})
+        booking = self.act('host', 'reserve', **request)
+        self.act('host', 'accept', reservation=booking)
+        m.GuestSession.objects.filter(pk=visit_id).update(expected_end=timezone.now() - timedelta(minutes=1))
+        self.assertEqual(self.table.status, 'OCCUPIED')
+        self.act('host', 'reserve', status=400, **{**request, 'start': after + timedelta(days=1),
+                                                'end': after + timedelta(days=1, hours=1)})
+        # Move the confirmed booking to the current seating window to exercise an overrun.
+        m.Reservation.objects.filter(pk=booking).update(start=timezone.now() - timedelta(minutes=1))
+        self.act('host', 'seat', status=400, reservation=booking)
+        self.act('host', 'release', session=visit_id)
+        self.act('host', 'seat', reservation=booking)
+
+    def test_walk_in_estimate_cannot_overlap_upcoming_reservation(self):
+        start = timezone.now() + timedelta(minutes=30)
+        self.act('host', 'reserve', table=self.table.pk, guest='Upcoming', party=2,
+                 start=start, end=start + timedelta(hours=1))
+        seat = dict(table=self.table.pk, guest='Walk-in', party=2)
+        response = self.staff('host').post('/api/v1/actions/seat/', dict(seat, duration_minutes=60), format='json')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('Existing reservation', str(response.data))
+        self.act('host', 'seat', **seat, duration_minutes=20)
+
+    def test_archive_and_delete_tables_preserve_bookings_and_history(self):
+        manager = self.staff('manager')
+        detail = f'/api/v1/tables/{self.table.pk}/'
+        booked = timezone.now() + timedelta(days=2)
+        reservation = self.act('host', 'reserve', table=self.table.pk, guest='Ari', party=2,
+                               start=booked, end=booked + timedelta(hours=1))
+        self.assertIn('reservation', str(manager.post(detail + 'archive/').data))
+        self.act('host', 'cancel', reservation=reservation)
+        visit = self.act('host', 'seat', table=self.table.pk, guest='Ari', party=2)
+        self.assertIn('active guest visit', str(manager.post(detail + 'archive/').data))
+        self.act('host', 'release', session=visit)
+        self.assertEqual(manager.post(detail + 'archive/').status_code, 200)
+        self.assertEqual(self.staff('host').get(detail).status_code, 404)
+        self.act('host', 'seat', status=400, table=self.table.pk, guest='Ari', party=2)
+        response = manager.delete(detail)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('linked records', str(response.data))
+        self.assertEqual(self.staff('host').get(f'/api/v1/reservations/{reservation}/').data['table_name'], self.table.name)
+        self.assertEqual(manager.post(detail + 'restore/').status_code, 200)
+        self.assertEqual(self.staff('host').get(detail).status_code, 200)
+        unused = m.Table.objects.create(restaurant=self.venue, name='Unused', capacity=4)
+        self.assertEqual(manager.delete(f'/api/v1/tables/{unused.pk}/').status_code, 204)
+
+    def test_menu_archival_preserves_payment_and_order_snapshots(self):
+        manager = self.staff('manager')
+        order = self.draft()
+        item_url = f'/api/v1/items/{self.item.pk}/'
+        self.assertEqual(manager.post(item_url + 'archive/').status_code, 400)
+        self.assertEqual(manager.patch(item_url, {'available': False}, format='json').status_code, 400)
+        self.complete(order)
+        self.act('cashier', 'split', order=order, mode='full')
+        bill = m.Bill.objects.get(order=order)
+        payment = self.act('cashier', 'pay', bill=bill.pk, amount=bill.total, method='card', reference=str(uuid4()))
+        original = m.OrderLine.objects.get(order=order).unit_price
+        self.assertEqual(manager.post(item_url + 'archive/').status_code, 200)
+        self.assertEqual(manager.post(item_url + 'archive/').status_code, 200)
+        self.assertEqual(self.staff('waiter').get(item_url).status_code, 404)
+        record_ids = {row['id'] for row in manager.get('/api/v1/items/?archived=true').data['results']}
+        self.assertIn(self.item.pk, record_ids)
+        self.assertEqual(manager.delete(item_url).status_code, 400)
+        self.assertEqual(manager.patch(item_url, {'price': '1.00'}, format='json').status_code, 400)
+        self.assertEqual(m.OrderLine.objects.get(order=order).unit_price, original)
+        self.assertEqual(m.Payment.objects.get(pk=payment).amount, bill.total)
+        self.assertEqual(manager.post(item_url + 'restore/').status_code, 200)
+        self.assertEqual(m.AuditLog.objects.filter(action='archive', target=f'menuitem #{self.item.pk}').count(), 1)
+
+    def test_catalog_dependency_restoration_and_tenant_isolation(self):
+        manager = self.staff('manager')
+        ingredient_url = f'/api/v1/ingredients/{self.recipe.ingredient_id}/'
+        recipe_url = f'/api/v1/recipes/{self.recipe.pk}/'
+        self.assertIn('active recipes', str(manager.post(ingredient_url + 'archive/').data))
+        self.assertEqual(manager.post(recipe_url + 'archive/').status_code, 200)
+        # Seed data can reuse ingredients across dishes, so isolate a fresh dependency pair.
+        ingredient = m.Ingredient.objects.create(restaurant=self.venue, name='Test garnish', unit='g', stock=10)
+        recipe = m.RecipeIngredient.objects.create(restaurant=self.venue, item=self.item, ingredient=ingredient, quantity=1)
+        ingredient_url = f'/api/v1/ingredients/{ingredient.pk}/'
+        recipe_url = f'/api/v1/recipes/{recipe.pk}/'
+        self.assertEqual(manager.post(recipe_url + 'archive/').status_code, 200)
+        self.assertEqual(manager.post(ingredient_url + 'archive/').status_code, 200)
+        self.assertIn('stock on hand', str(manager.delete(ingredient_url).data))
+        self.assertIn('Restore Test garnish', str(manager.post(recipe_url + 'restore/').data))
+        self.assertEqual(manager.post(ingredient_url + 'restore/').status_code, 200)
+        self.assertEqual(manager.post(recipe_url + 'restore/').status_code, 200)
+        option = self.item.menuitemmodifier_set.get(modifier=self.option)
+        self.assertEqual(manager.post(f'/api/v1/modifiers/{self.option.pk}/archive/').status_code, 400)
+        self.assertEqual(manager.post(f'/api/v1/options/{option.pk}/archive/').status_code, 200)
+        self.assertEqual(self.staff('waiter').get(f'/api/v1/options/{option.pk}/').status_code, 404)
+        foreign = m.MenuCategory.objects.create(restaurant=self.other, name='Private')
+        self.assertEqual(manager.post(f'/api/v1/categories/{foreign.pk}/archive/').status_code, 404)
+        self.assertEqual(self.staff('waiter').post(f'/api/v1/categories/{self.item.category_id}/archive/').status_code, 403)
+
     def test_pagination_search_and_filters(self):
         for i in range(55):
             m.Table.objects.create(restaurant=self.venue,name=f'Balcony {i}',capacity=4)
@@ -321,6 +446,33 @@ class WorkflowTests(TestCase):
 
 
 class ConcurrentPaymentTest(TransactionTestCase):
+    def test_simultaneous_reservations_and_seating(self):
+        call_command('seed_demo', stdout=StringIO())
+        host = User.objects.get(username='demo.host')
+        table = m.Table.objects.create(restaurant=host.restaurant, capacity=4, name='Concurrent table')
+        gate = Barrier(2)
+        start = timezone.now() + timedelta(days=1)
+
+        def create(action, data):
+            try:
+                client = APIClient()
+                client.force_authenticate(host)
+                gate.wait(timeout=10)
+                return client.post(f'/api/v1/actions/{action}/', data, format='json').status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            common = dict(table=table.pk, guest='Simultaneous', party=2)
+            for action, data in (
+                ('reserve', dict(common, start=start.isoformat(), end=(start + timedelta(hours=1)).isoformat())),
+                ('seat', common),
+            ):
+                responses = [workers.submit(create, action, data) for _ in range(2)]
+                self.assertEqual(sorted(response.result() for response in responses), [200, 400])
+        self.assertEqual(m.Reservation.objects.filter(table=table).count(), 1)
+        self.assertEqual(m.GuestSession.objects.filter(table=table, active=True).count(), 1)
+
     def test_concurrent_settlement(self):
         call_command('seed_demo',stdout=StringIO())
         bill=m.Bill.objects.get(status='UNPAID')

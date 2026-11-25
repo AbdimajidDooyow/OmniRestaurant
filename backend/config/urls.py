@@ -8,6 +8,7 @@ from operations import api
 router = DefaultRouter()
 api.register(router)
 routes = [
+    path('table-availability/', api.TableAvailability.as_view()),
     path('health/',api.Health.as_view()), path('auth/login/',TokenObtainPairView.as_view()),
     path('auth/refresh/',TokenRefreshView.as_view()), path('auth/logout/',TokenBlacklistView.as_view()),
     path('auth/me/',api.Me.as_view()), path('settings/',api.Settings.as_view()),

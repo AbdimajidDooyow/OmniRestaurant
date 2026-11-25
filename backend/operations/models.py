@@ -21,7 +21,14 @@ class Record(models.Model):
         abstract = True
 
 
-class Named(Record):
+class Archivable(Record):
+    archived_at = models.DateTimeField(null=True, blank=True, editable=False)
+
+    class Meta:
+        abstract = True
+
+
+class Named(Archivable):
     name = models.CharField(max_length=100)
 
     class Meta:
@@ -39,6 +46,8 @@ class Table(Named):
     @property
     def status(self):
         from django.utils import timezone
+        if self.archived_at is not None:
+            return 'ARCHIVED'
         now = timezone.now()
         if self.guestsession_set.filter(active=True).exists():
             return 'OCCUPIED'
@@ -62,6 +71,7 @@ class GuestSession(Record):
     guest = models.CharField(max_length=100)
     party = models.PositiveSmallIntegerField()
     active = models.BooleanField(default=True)
+    expected_end = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['table'], condition=models.Q(active=True), name='one_active_session')]
@@ -81,7 +91,7 @@ class MenuItem(Named):
     available = models.BooleanField(default=True)
 
 
-class MenuItemModifier(Record):
+class MenuItemModifier(Archivable):
     item = link(MenuItem)
     modifier = link(Modifier)
 
@@ -99,7 +109,7 @@ class Ingredient(Named):
         constraints = [models.CheckConstraint(condition=models.Q(stock__gte=0), name='stock_nonnegative')]
 
 
-class RecipeIngredient(Record):
+class RecipeIngredient(Archivable):
     item = link(MenuItem)
     ingredient = link(Ingredient)
     quantity = models.DecimalField(max_digits=10, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
