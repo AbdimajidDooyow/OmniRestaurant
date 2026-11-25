@@ -269,6 +269,28 @@ class WorkflowTests(TestCase):
         self.assertEqual(len(client.get('/api/v1/tables/?search=Balcony&page=2').data['results']),5)
         self.assertTrue(all(r['status']=='CONFIRMED' for r in client.get('/api/v1/reservations/?status=CONFIRMED').data['results']))
 
+    def test_order_search_combines_history_scope_and_pagination(self):
+        order_id = self.draft()
+        first = m.Order.objects.get(pk=order_id)
+        newest = m.Order.objects.create(restaurant=self.venue, session=first.session)
+        for _ in range(2):
+            m.OrderLine.objects.create(restaurant=self.venue, order=newest, item=self.item,
+                                       label='Special search dish', unit_price=self.item.price, quantity=1)
+        m.OrderLine.objects.filter(order=first).update(label='Special search dish')
+        waiter = self.staff('waiter')
+
+        def search(**params):
+            result = waiter.get('/api/v1/orders/', {'page_size': 1, **params})
+            self.assertEqual(result.status_code, 200, result.data)
+            return result.data['count'], [order['id'] for order in result.data['results']]
+
+        self.assertEqual(search(search=str(order_id)), (1, [order_id]))
+        self.assertEqual(search(search='Special search dish', active='true', settled='false'), (2, [newest.pk]))
+        self.assertEqual(search(search=self.table.name, active='true', settled='false', page=2), (2, [order_id]))
+        m.Order.objects.filter(pk=newest.pk).update(status='SETTLED')
+        self.assertEqual(search(search='Robin', active='true', settled='false'), (1, [order_id]))
+        self.assertEqual(search(search='Robin'), (2, [newest.pk]))
+
     def test_catalog_and_admin_scope(self):
         client = self.staff('manager')
         def create(resource, **fields):

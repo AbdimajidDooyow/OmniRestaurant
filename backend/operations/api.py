@@ -126,10 +126,16 @@ class TableFilters(TenantFilters):
 
 class OrderFilters(TenantFilters):
     active = df.BooleanFilter(field_name='session__active')
+    settled = df.BooleanFilter(method='filter_settled')
+
+    def filter_settled(self, queryset, name, value):
+        if value:
+            return queryset.filter(status='SETTLED')
+        return queryset.exclude(status='SETTLED')
 
     class Meta:
         model = m.Order
-        fields = ['status', 'session', 'active']
+        fields = ['status', 'session', 'active', 'settled']
 
 
 class TicketFilters(TenantFilters):
@@ -283,7 +289,7 @@ def register(router):
         m.Reservation: ['table__name'], m.MenuItem: ['category__name'],
         m.MenuItemModifier: ['item__name', 'modifier__name'],
         m.RecipeIngredient: ['item__name', 'ingredient__name'],
-        m.Order: ['session__table__name', 'session__guest'],
+        m.Order: ['=id', 'session__table__name', 'session__guest', 'orderline__label'],
     }
     for name, model, roles, writable, schema in RESOURCES:
         names = {f.name for f in model._meta.fields}

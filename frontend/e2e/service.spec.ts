@@ -136,7 +136,15 @@ test("five staff roles complete a reservation through split settlement", async (
   await dialog.getByLabel("Kitchen note").fill("Sauce apart");
   await dialog.getByRole("checkbox").first().check();
   await dialog.getByRole("button", { name: "Save draft" }).click();
+  const orderSearch = page.getByRole("searchbox", { name: "Search orders" });
+  await orderSearch.fill(table);
   const order = page.getByRole("row").filter({ hasText: table });
+  await expect(order).toHaveCount(1);
+  await orderSearch.fill("missing order " + suffix);
+  await expect(
+    page.getByText("No matching records.", { exact: true }),
+  ).toBeVisible();
+  await orderSearch.fill(table);
   await confirm("Send to kitchen", order);
   await signIn("kitchen");
   const ticket = page.locator("article").filter({ hasText: table });

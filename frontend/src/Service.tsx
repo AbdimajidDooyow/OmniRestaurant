@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { useRows, useWrite, money, type Row } from "./data";
+import { useCollectionPage, useRows, useWrite, money, type Row } from "./data";
 import {
   Action,
   Badge,
@@ -158,14 +158,18 @@ function Cart({ order, close }: { order?: Row; close: () => void }) {
 }
 export default function Service() {
   const [history, setHistory] = useState(false);
-  const orders =
-      useRows("orders", history ? {} : { active: "true" }).data || [],
-    sessions = useRows("sessions", { active: "true" }).data || [],
+  const [search, setSearch] = useState("");
+  const normalized = search.trim().replace(/^#(?=\d+$)/, "");
+  const scope: Record<string, string> = history
+    ? {}
+    : { active: "true", settled: "false" };
+  const orders = useCollectionPage("orders", normalized, scope);
+  const drafts = useCollectionPage("orders", "", { ...scope, status: "DRAFT" });
+  const ready = useCollectionPage("orders", "", { ...scope, status: "READY" });
+  const sessions = useRows("sessions", { active: "true" }).data || [],
     tables = useRows("tables").data || [];
   const [editing, set] = useState<Row | null | undefined>();
-  const visibleOrders = orders.filter(
-    (order) => history || order.status !== "SETTLED",
-  );
+  const visibleOrders = orders.rows;
   return (
     <>
       <Title
@@ -180,8 +184,8 @@ export default function Service() {
       <Stats
         values={[
           ["Occupied tables", sessions.filter((s) => s.active).length],
-          ["Draft orders", orders.filter((o) => o.status === "DRAFT").length],
-          ["Ready to serve", orders.filter((o) => o.status === "READY").length],
+          ["Draft orders", drafts.count],
+          ["Ready to serve", ready.count],
         ]}
       />
       <Panel title="Occupied tables">
@@ -199,14 +203,23 @@ export default function Service() {
       <Panel
         title="Service orders"
         aside={
-          <label className="check">
+          <div className="actions">
             <input
-              type="checkbox"
-              checked={history}
-              onChange={(e) => setHistory(e.target.checked)}
+              type="search"
+              aria-label="Search orders"
+              placeholder="Order ID, table, guest or dish"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
             />
-            Include settled
-          </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={history}
+                onChange={(e) => setHistory(e.target.checked)}
+              />
+              Include settled
+            </label>
+          </div>
         }
       >
         <Grid
@@ -219,6 +232,7 @@ export default function Service() {
             "Actions",
           ]}
           rowKeys={visibleOrders.map((order) => order.id)}
+          navigation={orders.navigation}
           rows={visibleOrders.map((o) => [
             "#" + o.id,
             o.table_name,

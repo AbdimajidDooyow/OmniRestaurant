@@ -135,7 +135,7 @@ export async function api<T>(
   if (!r.ok) throw new ApiError(message(data), r.status);
   return data;
 }
-type Collection = { results: Row[]; next: string | null };
+type Collection = { results: Row[]; next: string | null; count: number };
 function collectionPath(resource: string, filters: Record<string, string>) {
   return resource + "/?" + new URLSearchParams(filters).toString();
 }
@@ -160,7 +160,7 @@ export function useCollectionPage(
         return await api<Collection>(path + "&page=" + page);
       } catch (error) {
         if (page > 1 && error instanceof ApiError && error.status === 404) {
-          return { results: [], next: null };
+          return { results: [], next: null, count: 0 };
         }
         throw error;
       }
@@ -170,6 +170,7 @@ export function useCollectionPage(
   });
   return {
     rows: query.data?.results || [],
+    count: query.data?.count ?? 0,
     navigation: {
       page,
       pending: query.isPending,
