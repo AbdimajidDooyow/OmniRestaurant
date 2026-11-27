@@ -1,73 +1,30 @@
 # OmniRestaurant
 
-A restaurant operations application for hosts, waiters, kitchen staff, cashiers and managers. React and TypeScript run on Vite. Django REST Framework stores operational records in PostgreSQL 16. Payments are simulated in USD. Report dates use Africa/Mogadishu (EAT, UTC+03:00).
+OmniRestaurant is a restaurant operations MVP for the OmniTeckno full-stack assessment. It connects reservations and seating, waiter order entry, kitchen preparation, and cashier settlement in one PostgreSQL-backed workflow. Managers maintain the catalog and review sales and audit activity. Payments are simulated in USD.
 
-## Production on Ubuntu 24.04 LTS (WSL2)
-
-The Docker Compose deployment runs the React production build on Nginx, the Django API on Gunicorn, and PostgreSQL 16 on a persistent volume. Open [the staff workspace](https://localhost:18443/), [API documentation](https://localhost:18443/api/v1/docs/), or [Django Admin](https://localhost:18443/admin/) after trusting the local certificate. The deployment is accessible from this host.
-
-Run these commands from the repository root in Ubuntu after the [one-time installation and TLS setup](docs/deployment.md).
-
-```bash
-# Start and wait for health checks.
-bash deployment/production.sh up -d --wait --wait-timeout 120
-
-# Shut down and retain containers and data.
-bash deployment/production.sh stop
-
-# Restart the complete stack and wait for health checks.
-bash deployment/production.sh stop
-bash deployment/production.sh up -d --wait --wait-timeout 120
-```
-
-The [deployment guide](docs/deployment.md) covers private demo credentials, certificate trust, environment variables, backups, and verification.
-
-## Local access
-
-| Service | Address |
-| --- | --- |
-| Staff workspace | http://127.0.0.1:5173/ |
-| API root | http://127.0.0.1:8000/api/v1/ |
-| Database health | http://127.0.0.1:8000/api/v1/health/ |
-| Swagger UI | http://127.0.0.1:8000/api/v1/docs/ |
-| OpenAPI schema | http://127.0.0.1:8000/api/v1/schema/ |
-| Django Admin | http://127.0.0.1:8000/admin/ |
-
-### Fictional demo accounts
-
-All five fictional demo accounts use the password **OmniDemo2026!** in development and in the loopback production deployment. The seed command hashes it through Django's user manager.
-
-| Role | Username | Workspace |
-| --- | --- | --- |
-| Host | demo.host | Reservations, seating and floor plan |
-| Waiter | demo.waiter | Occupied tables, drafts, kitchen handoff and service |
-| Kitchen staff | demo.kitchen | Preparation queue and ready tickets |
-| Cashier | demo.cashier | Bill generation, discounts, splits and payments |
-| Manager | demo.manager | All six modules, restaurant settings, reports and audit history |
-
-The manager can also sign into Django Admin to inspect the restaurant's operational records. Apply operational changes in the staff workspace. Each staff account belongs to one restaurant. Harbor Kitchen is a separate fictional restaurant for isolation checks.
+[Local setup](#run-locally-on-windows) · [Demo accounts](#demo-accounts) · [Service walkthrough](#service-walkthrough) · [Verification](#verification) · [Project documentation](#project-documentation)
 
 ## Run locally on Windows
 
-Use Git, Python 3.13, Node.js 22.12+ with npm, and Docker Desktop with Compose. Run the following from the repository root. The initialized workspace already contains its virtual environment, frontend dependencies and ignored local environment file.
+Install Git, Python 3.13, Node.js 22.12 or later with npm, and Docker Desktop with Compose. Run the setup commands in PowerShell from the repository root. Reuse the virtual environment and dependencies if they are already installed.
 
-For a fresh checkout, copy `.env.example` to `.env` and replace the example database password and Django secret key with independently generated random values. Run this step once, before creating the database volume. Docker and Django read the root file. Keep the original credentials when reusing the existing PostgreSQL volume.
+### 1. Configure and start PostgreSQL
+
+For a fresh checkout, copy `.env.example` to `.env` and set `POSTGRES_PASSWORD` and `DJANGO_SECRET_KEY` to independently generated random values before starting Compose. Keep the original database credentials when reusing an existing PostgreSQL volume. Keep `.env` private.
 
 ```powershell
-# Fresh checkout only. Skip if .env already exists.
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-After setting the two values in `.env`, start Docker Desktop and Compose. The PATH addition is for the per-user Docker Desktop installation on Windows. If `docker` is already on PATH, skip those two lines.
+Start Docker Desktop. If the Docker CLI is missing from PATH on a per-user installation, run the first two lines below.
 
 ```powershell
 $dockerBin = Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\resources\bin'
 $env:Path = "$dockerBin;$env:Path"
-docker desktop start
 docker compose up -d --wait db
 ```
 
-Install dependencies on a fresh checkout:
+### 2. Install dependencies and start Django
 
 ```powershell
 py -3.13 -m venv backend/.venv
@@ -75,63 +32,69 @@ py -3.13 -m venv backend/.venv
 Push-Location frontend
 npm.cmd ci
 Pop-Location
-```
 
-Start Django from the repository root:
-
-```powershell
 .\backend\.venv\Scripts\python.exe backend/manage.py migrate
 .\backend\.venv\Scripts\python.exe backend/manage.py seed_demo
 .\backend\.venv\Scripts\python.exe backend/manage.py runserver 127.0.0.1:8000
 ```
 
-Start Vite in a second terminal:
+### 3. Start Vite
+
+Open a second PowerShell terminal at the repository root.
 
 ```powershell
 Set-Location frontend
 npm.cmd run dev
 ```
 
-Vite proxies `/api` to Django. PostgreSQL binds to `127.0.0.1:5432` and uses the existing Compose volume. The seed command creates the OmniRestaurant demo with 12 tables, 25 dishes in five categories, linked modifiers and recipes, bookings, open service records, historical sales and five staff accounts. Rerunning it preserves subsequent operational changes and existing passwords.
+| Service | Local endpoint |
+| --- | --- |
+| Staff workspace | [127.0.0.1:5173](http://127.0.0.1:5173/) |
+| API root | [`/api/v1/`](http://127.0.0.1:8000/api/v1/) |
+| PostgreSQL health check | [`/api/v1/health/`](http://127.0.0.1:8000/api/v1/health/) |
+| API reference | [Swagger UI](http://127.0.0.1:8000/api/v1/docs/) · [OpenAPI schema](http://127.0.0.1:8000/api/v1/schema/) |
+| Django Admin | [`/admin/`](http://127.0.0.1:8000/admin/) |
 
-## Demonstrate a service
+Vite proxies `/api` to Django. Development PostgreSQL binds to `127.0.0.1:5432` by default and stores data in a Compose volume.
 
-1. In **Host stand**, seat a walk-in with an estimated visit duration, or enter a party size and arrival and departure times for a reservation. The picker checks the requested window and shows conflicts, capacity limits and the next estimated time that fits. Confirm the reservation and seat the party within its scheduled window.
-2. In **Table service**, create an order for that guest session. Add dishes, quantities, modifiers and notes, save the draft and send it to the kitchen.
-3. In **Kitchen display**, start preparation and mark the ticket ready. In **Table service**, mark the order served.
-4. In **Cashier**, generate a full bill, divide it equally or assign each line to a bill number. Enter a fixed or percentage discount if applicable. The backend calculates tax after discount.
-5. Pay each balance using simulated cash, card or mobile payments. For cash, enter the amount received and hand back the calculated change. Open **Receipts** from a bill to see its payment references and tender details. Use **Include paid** to find settled bills.
-6. The floor plan releases the table after every order in that visit settles. Hosts can also end an active visit that has no orders. Use **Reports** to inspect revenue, payment mix and audit activity. Date filters accept up to 366 inclusive dates through today in Mogadishu.
+## Demo accounts
 
-The manager can perform the whole demonstration in one session. Separate browser profiles allow simultaneous role-specific logins.
+The development seed creates five fictional accounts using `OmniDemo2026!` by default. It also creates 12 tables, 25 dishes across five categories, reservations, open visits, historical sales, and a second restaurant for isolation checks. Repeated runs preserve existing passwords and operational records.
 
-## Retire and restore records
+| Role | Username | Tasks |
+| --- | --- | --- |
+| Host | `demo.host` | View the floor plan, manage reservations, and seat guests |
+| Waiter | `demo.waiter` | Enter orders, send them to the kitchen, and mark them served |
+| Kitchen staff | `demo.kitchen` | Start preparation and mark tickets ready |
+| Cashier | `demo.cashier` | Apply discounts, split bills, take simulated payments, and view receipts |
+| Manager | `demo.manager` | Use all six modules, manage the catalog and restaurant settings, and review reports and audit records |
 
-In **Menu admin**, use **Archive** to retire a table, category, item, ingredient, modifier, recipe entry, or option link. Use the **Record status** filter to find archived records and restore them. Archived records retain their original IDs and names. Existing service and financial records continue to refer to them.
+The demo manager can also inspect restaurant records in Django Admin. Use the staff workspace for operational changes.
 
-Active visits, current or upcoming reservations, unsettled orders, and active catalog dependencies can block archiving. Resolve the dependency listed in the confirmation dialog and retry. Permanent deletion also checks historical references and ingredient stock. For recipe and option links, restore archived parent records before restoring the link.
+## Service walkthrough
 
-## Data model and API
+Use the manager account for the entire walkthrough, or use separate browser profiles to stay signed in as different roles.
 
-- **Accounts** contain restaurants and custom users. Staff role and restaurant membership are checked on the server. JWT login, refresh, logout and profile endpoints live under `/api/v1/auth/`. Logout blacklists the refresh token. Access tokens expire after five minutes.
-- **Dining room** tables own reservations and guest sessions. A partial unique constraint allows one active session per table. Booking checks use half-open time windows, so adjacent reservations can share a boundary. A current visit with a reliable departure estimate can accept a later, non-overlapping booking. An overdue visit or a legacy walk-in without an estimate blocks bookings until staff release it. Estimates never change the actual occupied state.
-- **Catalog and inventory** link menu items to categories, allowed modifiers and ingredient recipes. Confirming a draft records stock movements and creates one kitchen ticket. Order lines preserve the price, dish name and selected modifier snapshots.
-- **Service and billing** connect each order to its guest session, each bill allocation to an order line and each payment to a bill. The API validates controlled transitions through `/api/v1/actions/`. Stock checks, billing and settlement run inside database transactions. A row lock on the restaurant serializes writes within that venue. Database constraints protect active sessions, payment references, bill balances and stock.
-- **Reports** aggregate collected payments by Mogadishu business day and method. Completed order count, average order value and popular dishes use orders settled within the selected range. Partial payments contribute revenue on the day collected.
-- Collection endpoints default to 50 records per page and accept `page_size` up to 100. Reservations, menu administration and the audit list request 10 records at a time. Supported search and filter parameters and all command payloads are documented in Swagger. Catalog deletion protects referenced history. The React workspace uses React Router, TanStack Query, Tailwind, a shadcn-style button and Lucide icons.
+1. In **Host stand**, seat a walk-in with an estimated visit duration, or reserve a table for a party. For a reservation, confirm it and seat the party within its booked window.
+2. In **Table service**, add dishes, quantities, modifiers, and notes to a draft. Send it to the kitchen to deduct recipe stock and queue a ticket.
+3. In **Kitchen display**, start preparation and mark the ticket ready. Return to **Table service** to mark the order served.
+4. In **Cashier**, create a full bill, split it equally, or assign whole order lines to separate bills. Apply a fixed or percentage discount if needed. The backend calculates tax after discount.
+5. Pay each balance using simulated cash, card, or mobile payment. For cash, enter the amount received to see the change due. Open **Receipts** for payment details, or select **Include paid** to find settled bills.
+6. Check the floor plan after all orders for the visit settle. The table becomes available for another visit, subject to its reservation status. In **Reports**, review recorded sales, payment methods, and audit activity.
 
 ## Verification
 
-From the repository root:
+Run from the repository root with PostgreSQL running.
 
 ```powershell
-.\backend\.venv\Scripts\python.exe backend/manage.py check
-.\backend\.venv\Scripts\python.exe backend/manage.py makemigrations --check --dry-run
-.\backend\.venv\Scripts\python.exe backend/manage.py migrate --check
-.\backend\.venv\Scripts\python.exe backend/manage.py spectacular --validate --fail-on-warn --file "$env:TEMP\omni-schema.yaml"
 Push-Location backend
+.\.venv\Scripts\python.exe manage.py check
+.\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run
+.\.venv\Scripts\python.exe manage.py migrate --check
+.\.venv\Scripts\python.exe manage.py spectacular --validate --fail-on-warn --file "$env:TEMP\omni-schema.yaml"
 .\.venv\Scripts\python.exe manage.py test
 Pop-Location
+
 Push-Location frontend
 npm.cmd run lint
 npx.cmd --no-install tsc -b
@@ -140,15 +103,21 @@ npm.cmd run test:e2e
 Pop-Location
 ```
 
-Django tests create a separate PostgreSQL test database. The Playwright test uses installed Chrome and the two running development servers. Set `OMNI_BROWSER_CHANNEL=msedge` to use Edge. The browser workflow creates a fictional table and settled sale in the database it targets. For verification independent of the working volume, use a separate Compose project, `.env` and port. Start Django and Vite on unused ports, set `OMNI_API_TARGET` before starting Vite, and set `OMNI_BROWSER_URL` before running Playwright.
+Django creates a separate PostgreSQL test database. Playwright uses installed Chrome and the running development servers by default. Set `OMNI_BROWSER_CHANNEL=msedge` to use Edge. Set `OMNI_DEMO_PASSWORD` if the demo uses a different password.
 
-## Assessment documentation
+> The browser workflow writes a fictional table and sale into its target database. To keep those records out of your working database, use a separate Compose project with its own environment file and PostgreSQL port. Start Django and Vite on unused ports, set `OMNI_API_TARGET` to the isolated Django URL before starting Vite, and set `OMNI_BROWSER_URL` to the isolated Vite URL before running Playwright.
 
-- [Architecture](docs/architecture.md)
-- [Database ER diagram](docs/database.md)
-- [API request examples](docs/api-examples.md)
-- [Assessment compliance matrix](docs/compliance.md)
-- [Known limitations](docs/limitations.md)
-- [Final quality audit](TASK.md#final-quality-audit--november-25-2026)
-- [Production deployment](docs/deployment.md)
-- [Checklist and test results](TASK.md)
+## Project documentation
+
+The frontend uses React, TypeScript, Vite, React Router, TanStack Query, Tailwind CSS, and Lucide. The backend uses Django REST Framework with JWT authentication, PostgreSQL 16, and OpenAPI via drf-spectacular.
+
+| Guide | Contents |
+| --- | --- |
+| [Architecture](docs/architecture.md) | Request flow, permissions, transactions, and operational rules |
+| [Database](docs/database.md) | Entity relationships and data integrity constraints |
+| [API examples](docs/api-examples.md) | Executable PowerShell walkthrough and request patterns |
+| [Deployment](docs/deployment.md) | Ubuntu/WSL2 production configuration, local HTTPS, backups, and verification |
+| [Known limitations](docs/limitations.md) | MVP scope and verification boundaries |
+| [Assessment coverage](docs/compliance.md) | F01–F12 requirements mapped to the implementation and test suites |
+
+The documented production configuration uses Nginx, Gunicorn, and PostgreSQL on Ubuntu under WSL2. By default, its HTTPS endpoint is accessible from the host at `https://localhost:18443/` after [trusting the local CA](docs/deployment.md#trust-https-locally).

@@ -1,25 +1,24 @@
-# Assessment compliance matrix
+# Assessment coverage
 
-Scope is the local application and pre-deployment audit. Test evidence from the audited run is recorded in [TASK.md](../TASK.md).
+The F01–F12 requirements below map to the staff workspace, API behavior, and automated coverage. Run the suites and schema checks using the project verification commands. [Verification commands](../README.md#verification)
 
-| Requirement | Implementation and verification |
-| --- | --- |
-| Phase 1 · Authentication and architecture | Custom staff model with tenant membership, JWT lifecycle and role guards. Backend tests cover login, refresh, blacklist, denial and ownership. Django Admin has separate permissions. Health and OpenAPI validation are included in the audit. |
-| Phase 2 · Models and persistence | PostgreSQL migrations, seed and tenant-scoped admin. See the [ER diagram](database.md). Fresh Compose database verification exercises migration and repeatable seeding. |
-| F01 · Menu and modifiers | Catalog CRUD, availability, linked modifiers/recipes, database-side name and relationship search. Catalog and foreign-key tests. |
-| F02 · Table map | Capacity and zone management, derived status, restaurant-scoped floor plan and status/zone filtering. Backend filter and browser seating tests. |
-| F03 · Reservations | Creation, edit, confirmation, cancellation and seating, with overlap, party and time checks. Backend conflict and expiry tests, browser reservation workflow. |
-| F04 · Seating | Walk-in and reservation actions, active visit uniqueness and automatic release. Backend transition and multiple-order release tests. |
-| F05 · Order entry | Draft edits, quantity, notes and modifiers, Decimal pricing, active visit, snapshots and transactional confirmation. Backend pricing/inventory and browser waiter workflow. |
-| F06 · Kitchen queue | Status filters and polling, kitchen ticket detail and preparation timer. Backend kitchen visibility test and browser handoff. |
-| F07 · Preparation | Synchronized order/ticket progression, served action and rejected invalid transitions. Backend and browser workflow. |
-| F08 · Splits | Full/equal/item allocation, exact cents and duplicate billing guard. Backend allocation tests and browser equal split. |
-| F09 · Discounts and tax | Manager tax setting, authorized fixed/percentage discounts and persisted totals. Backend discount and settings tests. |
-| F10 · Simulated payments | Cash/card/mobile, split and partial payments, unique references, balance cap and atomic release. Backend concurrent-payment test and browser split settlement. |
-| F11 · Inventory | Recipe-based deduction, insufficient-stock rollback, unique stock movement and low-stock badge. Backend inventory tests. |
-| F12 · Daily sales | SQL payment aggregation, completed orders, average value, popular dishes and methods. Backend midnight/tenant regression and mobile browser date filters. |
-| Phase 4 · Six staff modules | Role-specific navigation, protected API, operational forms, status indicators and server-paged tables. Lint, TypeScript and production build, desktop and mobile browser tests. |
-| Phase 5–6 · Demo and verification | Fictional staff accounts, second tenant, tables, dishes and history. Fresh install, migrations, repeatable seed and live checks. |
-| Audit records | Manager-scoped search/page access with committed actor/action/target records. Regression test verifies rollback leaves no duplicate audit entry. |
-| Documentation | [Architecture](architecture.md), [ER diagram](database.md), [API examples](api-examples.md), [limitations](limitations.md) and [local setup](../README.md). |
-| Phase 7 and remaining Phase 8 | Deployment, final submission materials and the remaining checklist items are deferred. |
+| Requirement | Implemented behavior | Automated coverage |
+| --- | --- | --- |
+| F01 · Menu and modifiers | Searchable catalog with availability, modifier and recipe links, and archive and restore actions | Catalog search, dependency checks, and historical snapshots |
+| F02 · Table map | Floor plan by zone with capacity and derived table status | Table filters and the browser seating workflow |
+| F03 · Reservations | Create, edit, confirm, cancel, and seat bookings with capacity and overlap checks | Booking conflicts, expiry, availability estimates, and concurrent booking |
+| F04 · Guest seating | Walk-in and reservation seating, one active visit per table, and release after settlement or manual release for visits without orders | Concurrent seating, manual release, and multiple-order settlement |
+| F05 · Waiter order entry | Draft lines with quantities, notes, and modifiers. Confirmation locks in the order and creates a kitchen ticket | Draft edits, order search, role handoffs, and the browser waiter workflow |
+| F06 · Kitchen queue | Polled ticket board with status filters, details, and preparation timing | Staff visibility, filtering, and browser ticket details |
+| F07 · Preparation status | Kitchen and order status progress together. Waiters mark ready orders served | API and browser preparation and service handoffs |
+| F08 · Bill splitting | Full bills, equal splits, or whole-line allocations that preserve cents | Equal and item splits, partial payments, and browser split settlement |
+| F09 · Discounts and tax | Fixed or percentage discounts and stored tax totals based on restaurant settings | Discount and payment limits, and browser discount entry |
+| F10 · Simulated payments | Cash, card, and mobile payments with receipts, cash change, safe retries, and balance caps | Concurrent settlement, retry and cash receipt checks, and browser payments |
+| F11 · Stock deduction | Recipe-based stock deduction at confirmation, movement history, and low-stock indicators | Insufficient-stock rollback, movement checks, and ingredient unit protection |
+| F12 · Daily sales | Collections by date and method, settled order counts, average order value, and popular dishes | Mogadishu midnight, date bounds, restaurant isolation, and mobile report filters |
+
+The backend suite also covers role restrictions, cross-restaurant access, JWT lifecycle, Django Admin scope, seed reruns, and audit rollback. [Django test suite](../backend/operations/tests.py)
+
+The browser suite exercises the five staff roles in a desktop service workflow and checks reporting dates and audit pagination on mobile. [Playwright test suite](../frontend/e2e/service.spec.ts)
+
+The deployment guide covers Ubuntu under WSL2, Compose, Gunicorn, Nginx, local TLS, PostgreSQL backups, and production configuration checks. [Deployment guide](deployment.md)
