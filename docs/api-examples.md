@@ -9,7 +9,7 @@ $base = 'http://127.0.0.1:8000/api/v1/'
 function Post-Omni($Path, $Body, $Headers = @{}) {
     Invoke-RestMethod -Method Post -Uri ($base + $Path) -Headers $Headers -ContentType 'application/json' -Body ($Body | ConvertTo-Json -Depth 8)
 }
-$session = Post-Omni 'auth/login/' @{username='demo.manager'; password='JuniperService26!'}
+$session = Post-Omni 'auth/login/' @{username='demo.manager'; password='OmniDemo2026!'}
 $auth = @{Authorization="Bearer $($session.access)"}
 Invoke-RestMethod -Uri ($base + 'auth/me/') -Headers $auth
 Invoke-RestMethod -Uri ($base + 'items/?search=sumac&available=true&page=1&page_size=10') -Headers $auth

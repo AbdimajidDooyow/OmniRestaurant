@@ -430,23 +430,38 @@ Implement these transitions as controlled backend actions. Adapt reservation and
 - Rechecked F01–F12 and the acceptance scenarios. Added cashier receipts, cash received and change, and safe payment retries. Added manual release for visits without orders and protected historical ingredient units.
 - Reports enforce a 366-day inclusive range through today in Mogadishu at both layers. Reservation and order action rows keep their identity across refreshes.
 - Eighteen Django tests and two Chrome scenarios passed on isolated PostgreSQL. Django checks, migration checks, OpenAPI validation, frontend lint, TypeScript and the production build passed.
-- Applied the additive cash-tender migration to the existing local database and verified unchanged record counts and aggregate payments. The application is running locally. See the [final quality audit](docs/FINAL-QUALITY-AUDIT.md) for coverage and remaining limitations.
+- Applied the additive cash-tender migration to the existing local database and verified unchanged record counts and aggregate payments. The application was running locally at the end of the audit.
 
-## Phase 7 — Production Deployment (Deferred)
+## Phase 7 — Production Deployment
 
-Do not execute this phase until explicitly requested.
+- [x] Production Django settings.
+- [x] Backend Dockerfile.
+- [x] Frontend Dockerfile.
+- [x] Production Docker Compose.
+- [x] Gunicorn configuration.
+- [x] Nginx reverse proxy.
+- [x] HTTPS configuration.
+- [x] Ubuntu Linux deployment.
+- [x] Production database backups.
+- [x] Production health checks.
+- [x] Production security verification.
 
-- [ ] Production Django settings.
-- [ ] Backend Dockerfile.
-- [ ] Frontend Dockerfile.
-- [ ] Production Docker Compose.
-- [ ] Gunicorn configuration.
-- [ ] Nginx reverse proxy.
-- [ ] HTTPS configuration.
-- [ ] Ubuntu Linux deployment.
-- [ ] Production database backups.
-- [ ] Production health checks.
-- [ ] Production security verification.
+## Production verification — November 27, 2026
+
+- Deployed [the production workspace](https://localhost:18443/) on Ubuntu 24.04.5 LTS under WSL2, using Docker Desktop's Linux engine. Nginx 1.30.8 serves the Vite bundle and Django static files, and proxies to Gunicorn 27.0.1 and PostgreSQL 16. Compose applied migrations and collected static files successfully.
+- Preserved the existing production and development volumes. The production database retained 5 staff accounts, 18 orders and 16 payments. The development database retained 5 staff accounts, 24 orders and 32 payments. Operational row fingerprints and staff identities matched before and after cutover. Both pre-cutover archives restored successfully into isolated PostgreSQL 16 databases.
+- Removed the failed Cloudflare quick-tunnel container and its network. Rotated the production Django signing secret and all five inherited demo passwords. Verified that a fresh production seed requires a private password and that repeating the seed preserves existing data and passwords.
+- **26 Django PostgreSQL tests passed** on isolated PostgreSQL. Coverage includes tenant isolation, permissions, state transitions, stock deduction, split settlement, concurrent payments and reporting. Django deployment checks, migration consistency and strict OpenAPI validation passed.
+- **2 Chromium tests passed** over TLS against the isolated production stack. The desktop test ran all five roles from reservation through split settlement, receipt review and table release. The second test covered mobile navigation, report dates and audit pagination. Frontend lint, TypeScript and the Vite production build passed.
+- Live checks passed for all five role logins, JWT refresh and logout, protected endpoints, Django Admin, Swagger, OpenAPI, static assets and PostgreSQL health. Verified TLS 1.2 and 1.3, the HTTP redirect, HSTS, Secure/HttpOnly cookies, host restrictions, cross-origin denial and the limited runtime database role.
+- Stopped and started the full production stack using the documented commands. PostgreSQL, Gunicorn and Nginx all returned to healthy status. The HTTPS health endpoint returned `{"status":"ok","database":"postgresql"}`, and all production operational row fingerprints still matched the pre-cutover baseline. The stack was left running.
+- The endpoint is local to the Windows and WSL host. HTTPS was verified from Ubuntu and in Chromium on the isolated stack. Windows browser access requires importing the local CA. Backups are manual and stored on this host. See the [deployment guide](docs/deployment.md) for credentials, TLS trust and operations.
+
+## Demo branding and credentials — November 27, 2026
+
+- Renamed the existing fictional restaurant to OmniRestaurant in both PostgreSQL instances. The migration retained restaurant ID 1 and its existing staff relationships. Seed reruns reported that the demo was already initialized. Business data and staff identity fingerprints matched their pre-change values in both databases.
+- Set the five demo account passwords to `OmniDemo2026!` in development and production and updated the protected production demo password file. Checksums confirmed that PostgreSQL role passwords and both environment files were preserved.
+- The development and production APIs authenticated all five roles and returned OmniRestaurant in their profiles. Chromium confirmed the OmniRestaurant branding on the production sign-in and workspace screens for each role. All 26 Django tests passed. Frontend lint, TypeScript, the Vite production build, and migration checks passed. The production stack remains healthy.
 
 ## Phase 8 — Final Submission (Deferred)
 
@@ -459,7 +474,7 @@ Do not execute this phase until explicitly requested.
 - [x] API documentation and example requests.
 - [ ] Screenshots of all six modules.
 - [ ] 5–10 minute walkthrough video.
-- [ ] Deployment URL if available.
+- [x] Deployment URL available on the WSL host.
 - [x] Known limitations documentation.
 - [ ] Final submission package.
 

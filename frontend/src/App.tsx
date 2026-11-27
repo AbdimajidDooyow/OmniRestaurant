@@ -27,7 +27,6 @@ import {
   ChefHat,
   ChevronRight,
   ClipboardList,
-  Leaf,
   LogOut,
   Menu,
   Receipt,
@@ -124,14 +123,14 @@ function Login({ ready }: { ready: () => void }) {
       </section>
       <aside className="loginart" aria-hidden="true">
         <div className="artmark">
-          <Leaf size={58} strokeWidth={1} />
+          <UtensilsCrossed size={58} strokeWidth={1} />
         </div>
         <div className="plate">
           <div />
           <i />
           <b />
         </div>
-        <div className="arttitle">The Juniper Room</div>
+        <div className="arttitle">OmniRestaurant</div>
         <div className="artsub">DINING ROOM & KITCHEN</div>
       </aside>
     </main>

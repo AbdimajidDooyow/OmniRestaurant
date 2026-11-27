@@ -1,5 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 
+const demoPassword = process.env.OMNI_DEMO_PASSWORD || "OmniDemo2026!";
+
 test("manager navigates the mobile workspace and filters reports", async ({
   page,
 }) => {
@@ -7,7 +9,7 @@ test("manager navigates the mobile workspace and filters reports", async ({
   await page.clock.setFixedTime(new Date("2020-01-01T21:15:00Z"));
   await page.goto("/");
   await page.getByLabel("Username").fill("demo.manager");
-  await page.getByLabel("Password").fill("JuniperService26!");
+  await page.getByLabel("Password").fill(demoPassword);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Floor plan" })).toBeVisible();
   await page.getByRole("button", { name: "Open navigation" }).click();
@@ -50,7 +52,7 @@ test("five staff roles complete a reservation through split settlement", async (
     if (await page.getByRole("button", { name: "Sign out" }).count())
       await page.getByRole("button", { name: "Sign out" }).click();
     await page.getByLabel("Username").fill("demo." + role);
-    await page.getByLabel("Password").fill("JuniperService26!");
+    await page.getByLabel("Password").fill(demoPassword);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
   }
@@ -60,6 +62,7 @@ test("five staff roles complete a reservation through split settlement", async (
     await expect(dialog).toHaveCount(0);
   }
   await page.goto("/");
+  await expect(page.locator(".arttitle")).toHaveText("OmniRestaurant");
   await signIn("manager");
   await page.getByRole("link", { name: "Menu admin" }).click();
   await page.getByRole("button", { name: "Tables", exact: true }).click();

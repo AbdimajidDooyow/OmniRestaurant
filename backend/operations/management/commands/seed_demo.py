@@ -1,6 +1,10 @@
 from datetime import timedelta
 from decimal import Decimal
+from os import environ
 from uuid import uuid4
+from django.conf import settings
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
@@ -10,24 +14,35 @@ from operations.services import execute, audit
 
 
 class Command(BaseCommand):
-    help = 'Create the fictional Juniper Room local demonstration once.'
+    help = 'Create the fictional OmniRestaurant demonstration once.'
 
     @transaction.atomic
     def handle(self, *args, **kwargs):
         if m.AuditLog.objects.filter(action='seed-demo-v1').exists():
             self.stdout.write('Demo already initialized.')
             return
-        venue, _ = Restaurant.objects.get_or_create(name='The Juniper Room')
+        venue, _ = Restaurant.objects.get_or_create(name='OmniRestaurant')
         venue = Restaurant.objects.select_for_update().get(pk=venue.pk)
         if m.AuditLog.objects.filter(restaurant=venue, action='seed-demo-v1').exists():
             return
+        password = environ.get('OMNI_DEMO_PASSWORD')
+        requires_custom_password = getattr(settings, 'REQUIRE_CUSTOM_DEMO_PASSWORD', False)
+        if requires_custom_password and not password:
+            raise CommandError('Set OMNI_DEMO_PASSWORD before seeding production.')
+        if password:
+            try:
+                validate_password(password)
+            except ValidationError as exc:
+                raise CommandError(' '.join(exc.messages)) from exc
+        else:
+            password = 'OmniDemo2026!'
         Restaurant.objects.get_or_create(name='Harbor Kitchen')
         staff = {}
         for role, _ in User.ROLES:
             username = f'demo.{role}'
             if User.objects.filter(username=username).exists():
                 raise CommandError(f'Account {username} already exists.')
-            staff[role] = User.objects.create_user(username,password='JuniperService26!',restaurant=venue,role=role,is_staff=(role=='manager'))
+            staff[role] = User.objects.create_user(username,password=password,restaurant=venue,role=role,is_staff=(role=='manager'))
         manager = staff['manager']
         def add(model, **values):
             return model.objects.create(restaurant=venue,**values)

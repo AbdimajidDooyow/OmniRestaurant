@@ -1,6 +1,26 @@
 # OmniRestaurant
 
-A local restaurant operations application for hosts, waiters, kitchen staff, cashiers and managers. React and TypeScript run on Vite. Django REST Framework stores operational records in PostgreSQL 16. Payments are simulated in USD. Report dates use Africa/Mogadishu (EAT, UTC+03:00).
+A restaurant operations application for hosts, waiters, kitchen staff, cashiers and managers. React and TypeScript run on Vite. Django REST Framework stores operational records in PostgreSQL 16. Payments are simulated in USD. Report dates use Africa/Mogadishu (EAT, UTC+03:00).
+
+## Production on Ubuntu 24.04 LTS (WSL2)
+
+The Docker Compose deployment runs the React production build on Nginx, the Django API on Gunicorn, and PostgreSQL 16 on a persistent volume. Open [the staff workspace](https://localhost:18443/), [API documentation](https://localhost:18443/api/v1/docs/), or [Django Admin](https://localhost:18443/admin/) after trusting the local certificate. The deployment is accessible from this host.
+
+Run these commands from the repository root in Ubuntu after the [one-time installation and TLS setup](docs/deployment.md).
+
+```bash
+# Start and wait for health checks.
+bash deployment/production.sh up -d --wait --wait-timeout 120
+
+# Shut down and retain containers and data.
+bash deployment/production.sh stop
+
+# Restart the complete stack and wait for health checks.
+bash deployment/production.sh stop
+bash deployment/production.sh up -d --wait --wait-timeout 120
+```
+
+The [deployment guide](docs/deployment.md) covers private demo credentials, certificate trust, environment variables, backups, and verification.
 
 ## Local access
 
@@ -15,7 +35,7 @@ A local restaurant operations application for hosts, waiters, kitchen staff, cas
 
 ### Fictional demo accounts
 
-All five local demo accounts use the password **JuniperService26!**. The seed command hashes it through Django's user manager. These published credentials are intended for the loopback demo.
+All five fictional demo accounts use the password **OmniDemo2026!** in development and in the loopback production deployment. The seed command hashes it through Django's user manager.
 
 | Role | Username | Workspace |
 | --- | --- | --- |
@@ -72,7 +92,7 @@ Set-Location frontend
 npm.cmd run dev
 ```
 
-Vite proxies `/api` to Django. PostgreSQL binds to `127.0.0.1:5432` and uses the existing Compose volume. The seed command creates The Juniper Room, 12 tables, 25 dishes in five categories, linked modifiers and recipes, bookings, open service records, historical sales and five staff accounts. Rerunning it preserves subsequent operational changes.
+Vite proxies `/api` to Django. PostgreSQL binds to `127.0.0.1:5432` and uses the existing Compose volume. The seed command creates the OmniRestaurant demo with 12 tables, 25 dishes in five categories, linked modifiers and recipes, bookings, open service records, historical sales and five staff accounts. Rerunning it preserves subsequent operational changes and existing passwords.
 
 ## Demonstrate a service
 
@@ -129,5 +149,6 @@ Django tests create a separate PostgreSQL test database. The Playwright test use
 - [API request examples](docs/api-examples.md)
 - [Assessment compliance matrix](docs/compliance.md)
 - [Known limitations](docs/limitations.md)
-- [Final quality audit](docs/FINAL-QUALITY-AUDIT.md)
+- [Final quality audit](TASK.md#final-quality-audit--november-25-2026)
+- [Production deployment](docs/deployment.md)
 - [Checklist and test results](TASK.md)

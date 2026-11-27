@@ -1,0 +1,24 @@
+from os import environ
+
+from .settings import *  # noqa: F403
+
+
+DEBUG = False
+ALLOWED_HOSTS = [environ['OMNI_PUBLIC_HOST']]
+CORS_ALLOWED_ORIGINS = []
+CSRF_TRUSTED_ORIGINS = []
+
+# Nginx is the only public entry point and overwrites this header.
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+SECURE_SSL_REDIRECT = True
+SECURE_HSTS_SECONDS = 31536000
+SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+SECURE_HSTS_PRELOAD = True
+SECURE_REFERRER_POLICY = 'same-origin'
+SESSION_COOKIE_SECURE = True
+CSRF_COOKIE_SECURE = True
+CSRF_COOKIE_HTTPONLY = True
+
+STATIC_URL = '/static/'
+STATIC_ROOT = BASE_DIR / 'staticfiles'  # noqa: F405
+REQUIRE_CUSTOM_DEMO_PASSWORD = True

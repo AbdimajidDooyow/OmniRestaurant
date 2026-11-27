@@ -1,0 +1,143 @@
+name: omnirestaurant-production
+
+x-django-environment: &django-environment
+  DJANGO_SETTINGS_MODULE: config.production
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY}
+  OMNI_PUBLIC_HOST: ${OMNI_PUBLIC_HOST:-localhost}
+  POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
+  POSTGRES_HOST: db
+
+x-logging: &logging
+  driver: local
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - production_postgres:/var/lib/postgresql/data
+    networks: [database]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      start_period: 10s
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *logging
+
+  init:
+    image: omnirestaurant-backend:release
+    pull_policy: never
+    environment:
+      <<: *django-environment
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      OMNI_DB_USER: ${OMNI_DB_USER:-omni_app}
+      OMNI_DB_PASSWORD: ${OMNI_DB_PASSWORD:?Set OMNI_DB_PASSWORD}
+    command: >-
+      sh -ec 'python manage.py migrate --noinput
+      && python provision_database.py
+      && python manage.py collectstatic --noinput'
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - static_data:/app/staticfiles
+    networks: [database]
+    security_opt: [no-new-privileges:true]
+    logging: *logging
+
+  backend:
+    image: omnirestaurant-backend:release
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    environment:
+      <<: *django-environment
+      POSTGRES_USER: ${OMNI_DB_USER:-omni_app}
+      POSTGRES_PASSWORD: ${OMNI_DB_PASSWORD:?Set OMNI_DB_PASSWORD}
+    command: >-
+      gunicorn config.wsgi:application --bind 0.0.0.0:8000
+      --workers ${OMNI_GUNICORN_WORKERS:-2} --threads 2 --timeout 30
+      --forwarded-allow-ips= --error-logfile -
+    stop_grace_period: 35s
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    networks: [application, database]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import os, urllib.request as u;
+          request = u.Request('http://127.0.0.1:8000/api/v1/health/', headers={
+          'Host': os.environ['OMNI_PUBLIC_HOST'], 'X-Forwarded-Proto': 'https'});
+          u.urlopen(request, timeout=3).close()
+      start_period: 10s
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    logging: *logging
+
+  nginx:
+    image: omnirestaurant-frontend:release
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    environment:
+      OMNI_PUBLIC_HOST: ${OMNI_PUBLIC_HOST:-localhost}
+      OMNI_HTTPS_PORT: ${OMNI_HTTPS_PORT:-18443}
+      NGINX_ENVSUBST_FILTER: ^OMNI_
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${OMNI_BIND_ADDRESS:-127.0.0.1}:${OMNI_HTTP_PORT:-18080}:8080"
+      - "${OMNI_BIND_ADDRESS:-127.0.0.1}:${OMNI_HTTPS_PORT:-18443}:8443"
+    volumes:
+      - static_data:/srv/static:ro
+      - type: bind
+        source: ${OMNI_TLS_CERT:?Set OMNI_TLS_CERT}
+        target: /run/tls/server.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${OMNI_TLS_KEY:?Set OMNI_TLS_KEY}
+        target: /run/tls/server.key
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [edge, application]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8081/index.html && wget -q -O /dev/null http://127.0.0.1:8081/api/v1/health/"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    logging: *logging
+
+volumes:
+  production_postgres:
+  static_data:
+
+networks:
+  edge:
+  application:
+    internal: true
+  database:
+    internal: true

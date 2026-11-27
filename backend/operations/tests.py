@@ -19,7 +19,7 @@ class WorkflowTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         call_command('seed_demo',stdout=StringIO())
-        cls.venue = Restaurant.objects.get(name='The Juniper Room')
+        cls.venue = Restaurant.objects.get(name='OmniRestaurant')
         cls.other = Restaurant.objects.get(name='Harbor Kitchen')
         cls.table = m.Table.objects.create(restaurant=cls.venue,capacity=6,name='Test terrace')
         cls.item = m.MenuItem.objects.first()
@@ -306,7 +306,7 @@ class WorkflowTests(TestCase):
         ingredient = create('ingredients', name='Apricot', unit='piece', stock=20, low_threshold=2)
         create('recipes', item=item, ingredient=ingredient, quantity='0.50')
         self.assertEqual(client.patch(f'/api/v1/items/{item}/',{'available':False},format='json').status_code,200)
-        self.assertEqual(client.patch('/api/v1/settings/',{'name':'Juniper','tax_rate':'7.25'},format='json').status_code,200)
+        self.assertEqual(client.patch('/api/v1/settings/',{'name':'OmniRestaurant Downtown','tax_rate':'7.25'},format='json').status_code,200)
         self.assertEqual(self.staff('manager').get('/api/v1/auth/me/').data['tax_rate'],Decimal('7.25'))
         self.assertEqual(APIClient().get('/admin/', follow=True).status_code,200)
         manager=User.objects.get(username='demo.manager')
@@ -459,9 +459,11 @@ class WorkflowTests(TestCase):
         call_command('seed_demo',stdout=StringIO())
         self.assertEqual(m.Order.objects.count(),count)
         client=APIClient()
-        tokens=client.post('/api/v1/auth/login/',dict(username='demo.host',password='JuniperService26!')).data
+        tokens=client.post('/api/v1/auth/login/',dict(username='demo.host',password='OmniDemo2026!')).data
         client.credentials(HTTP_AUTHORIZATION='Bearer '+tokens['access'])
-        self.assertEqual(client.get('/api/v1/auth/me/').data['role'],'host')
+        profile = client.get('/api/v1/auth/me/').data
+        self.assertEqual(profile['role'], 'host')
+        self.assertEqual(profile['restaurant'], 'OmniRestaurant')
         self.assertEqual(client.post('/api/v1/auth/refresh/',{'refresh':tokens['refresh']}).status_code,200)
         self.assertEqual(client.post('/api/v1/auth/logout/',{'refresh':tokens['refresh']}).status_code,200)
         self.assertEqual(client.post('/api/v1/auth/refresh/',{'refresh':tokens['refresh']}).status_code,401)
