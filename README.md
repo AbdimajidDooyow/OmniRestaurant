@@ -20,16 +20,18 @@ OmniRestaurant is a full-stack restaurant operations MVP that connects reservati
 
 ## Main Features
 
-- Reservations and walk-in seating
-- Table availability and occupancy
+- Menu and modifiers
+- Table map
+- Reservations
+- Guest seating
 - Waiter order entry
-- Kitchen preparation queue
-- Bill generation and splitting
+- Kitchen display queue
+- Order preparation status
+- Bill splitting
 - Discounts and tax
-- Simulated cash, card, and mobile payments
+- Simulated payments
 - Ingredient stock deduction
-- Sales reports and audit activity
-- Role-based access for Host, Waiter, Kitchen Staff, Cashier, and Manager
+- Daily sales reports
 
 ---
 
